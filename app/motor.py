@@ -50,6 +50,10 @@ class ErrorApp(Exception):
     """Error con un mensaje pensado para mostrarlo tal cual."""
 
 
+class Cancelado(Exception):
+    """El usuario ha cancelado. La lanza `aviso`."""
+
+
 def dispositivo():
     if torch.cuda.is_available():
         try:  # comprueba que esta version de PyTorch admite la tarjeta
@@ -226,15 +230,55 @@ def leer_audio(ruta):
     return torch.from_numpy(x.reshape(-1, 2).T.copy())
 
 
-def guardar(ruta, x):
+ESCALA = 4  # igual que en index.html: las pistas pueden pasar de 1 y FLAC no lo admite
+
+
+def ruta_pista(carpeta, nombre):
+    """Archivo de una pista, o None. Hasta la 2.0.4 eran WAV."""
+    return next((f for e in ("flac", "wav") if (f := Path(carpeta) / f"{nombre}.{e}").exists()), None)
+
+
+def guardar(carpeta, nombre, x):
+    """FLAC con 20 bits, dividido por ESCALA. Si no cabe ni así, WAV sin comprimir."""
     import soundfile as sf
+    cabe = x.abs().max() < ESCALA
+    ruta = Path(carpeta) / f"{nombre}.{'flac' if cabe else 'wav'}"
     # Con otro nombre hasta que esté entera: si se cierra la aplicación a medias, no se dará por buena
     t = Path(f"{ruta}.tmp")
     try:
-        sf.write(str(t), x.numpy().T, SR, subtype="FLOAT", format="WAV")
+        if cabe:
+            q = (x.double() / ESCALA * 2 ** 19).round().clamp(-2 ** 19, 2 ** 19 - 1).to(torch.int32) * 2 ** 12
+            sf.write(str(t), q.numpy().T, SR, subtype="PCM_24", format="FLAC")
+        else:
+            sf.write(str(t), x.numpy().T, SR, subtype="FLOAT", format="WAV")
         t.replace(ruta)
     finally:
         t.unlink(missing_ok=True)
+
+
+def leer_pista(carpeta, nombre):
+    import soundfile as sf
+    ruta = ruta_pista(carpeta, nombre)
+    x = torch.from_numpy(sf.read(str(ruta), dtype="float32", always_2d=True)[0].T.copy())
+    return x * ESCALA if ruta.suffix == ".flac" else x
+
+
+def compactar(carpeta, nombre):
+    """Pasa a FLAC una pista WAV antigua. Solo borra el WAV tras comprobar que la copia es igual."""
+    import soundfile as sf
+    wav, flac = (Path(carpeta) / f"{nombre}.{e}" for e in ("wav", "flac"))
+    if not wav.exists():
+        return
+    x = torch.from_numpy(sf.read(str(wav), dtype="float32", always_2d=True)[0].T.copy())
+    if not x.numel() or not x.abs().max() < ESCALA:
+        return
+    if not flac.exists():
+        guardar(carpeta, nombre, x)
+    y = leer_pista(carpeta, nombre)
+    if y.shape == x.shape and (x - y).abs().max() < 1e-5:
+        wav.unlink()
+    else:
+        flac.unlink()
 
 
 def por_lado(guitarra, signo):
@@ -245,11 +289,6 @@ def por_lado(guitarra, signo):
     pan = (P[1] - P[0]) / (P.sum(0) + 1e-9)
     mascara = torch.sigmoid((signo * pan - 0.45) * 12)
     return torch.istft(S * mascara, 4096, 1024, window=v, length=guitarra.shape[1])
-
-
-def leer_pista(ruta):
-    import soundfile as sf
-    return torch.from_numpy(sf.read(str(ruta), dtype="float32", always_2d=True)[0].T.copy())
 
 
 def _usar(cfg, modelos, cargar, x, n, aviso, que, fase):
@@ -271,8 +310,8 @@ def separar(entrada, salida, modelos, instrumentos, aviso):
     aviso(fase, fraccion, detalle)
     """
     salida, notas = Path(salida), []
-    hay = lambda n: (salida / f"{n}.wav").exists()
-    for t in salida.glob("*.wav.tmp"):  # de un cierre a medias
+    hay = lambda n: ruta_pista(salida, n)
+    for t in [*salida.glob("*.wav.tmp"), *salida.glob("*.flac.tmp")]:  # de un cierre a medias
         t.unlink(missing_ok=True)
 
     if not all(hay(n) for n in PISTAS_6):
@@ -285,15 +324,17 @@ def separar(entrada, salida, modelos, instrumentos, aviso):
         p["other"] = x - sum(v for k, v in p.items() if k != "other")
         aviso("Guardando las pistas", 0.5, "")
         for k, v in p.items():
-            guardar(salida / f"{k}.wav", v)
+            guardar(salida, k, v)
         del x, y, p
 
     if instrumentos.get("guitarras", 0) >= 2:
-        g = leer_pista(salida / "guitar.wav")
+        g = leer_pista(salida, "guitar")
         if not hay("lead_ia"):
             try:
-                guardar(salida / "lead_ia.wav", _usar(MODELO_GUIT, modelos, lambda r: cargar_mel(r, 4), g, 1, aviso,
-                                                      "guitarras", "Separando solista y rítmica")[0])
+                guardar(salida, "lead_ia", _usar(MODELO_GUIT, modelos, lambda r: cargar_mel(r, 4), g, 1, aviso,
+                                                 "guitarras", "Separando solista y rítmica")[0])
+            except Cancelado:
+                raise
             except Exception as e:  # el resto de la aplicación sigue siendo útil sin este modelo
                 print("Modelo de guitarras:", repr(e))
                 notas.append(f"No se ha podido usar el modelo de solista y rítmica ({str(e).splitlines()[0][:200]}). "
@@ -301,15 +342,17 @@ def separar(entrada, salida, modelos, instrumentos, aviso):
         aviso("Repartiendo las guitarras", 0.5, "")
         for n, signo in (("lead_izq", -1), ("lead_der", 1)):
             if not hay(n):
-                guardar(salida / f"{n}.wav", por_lado(g, signo))
+                guardar(salida, n, por_lado(g, signo))
         if instrumentos["guitarras"] >= 3 and hay("lead_ia") and not hay("rit_der"):
-            guardar(salida / "rit_der.wav", por_lado(g - leer_pista(salida / "lead_ia.wav"), 1))
+            guardar(salida, "rit_der", por_lado(g - leer_pista(salida, "lead_ia"), 1))
 
     if instrumentos.get("voz") and instrumentos.get("coros") and not hay("coros"):
         try:
             # El modelo quita la voz principal: de la pista de voces quedan los coros
-            guardar(salida / "coros.wav", _usar(MODELO_COROS, modelos, lambda r: cargar_mel(r, 6), leer_pista(salida / "vocals.wav"),
-                                                1, aviso, "coros", "Separando voz y coros")[0])
+            guardar(salida, "coros", _usar(MODELO_COROS, modelos, lambda r: cargar_mel(r, 6), leer_pista(salida, "vocals"),
+                                           1, aviso, "coros", "Separando voz y coros")[0])
+        except Cancelado:
+            raise
         except Exception as e:
             print("Modelo de coros:", repr(e))
             notas.append(f"No se han podido separar los coros ({str(e).splitlines()[0][:200]}). Salen junto a la voz.")

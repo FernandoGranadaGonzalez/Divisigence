@@ -29,6 +29,7 @@ import motor  # noqa: E402
 
 CLAVE = os.environ.get("SG_CLAVE") or secrets.token_urlsafe(24)
 PISTAS = {*motor.PISTAS_6, "lead_ia", "lead_izq", "lead_der", "rit_der", "coros"}
+VERSION = (AQUI / "version.txt").read_text().strip() if (AQUI / "version.txt").exists() else "en desarrollo"  # lo crea empaquetar.sh
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 2 << 30
 trabajos, turno, escritura = {}, threading.Lock(), threading.Lock()
@@ -73,7 +74,7 @@ def lista():
 def limpiar():
     """Borra lo que se quedó a medias al cerrar la aplicación. Una canción con sus pistas no se borra nunca."""
     for c in [c for c in CANCIONES.iterdir() if c.is_dir()]:
-        f, entera = c / "cancion.json", all((c / f"{n}.wav").exists() for n in motor.PISTAS_6)
+        f, entera = c / "cancion.json", all(motor.ruta_pista(c, n) for n in motor.PISTAS_6)
         try:
             d = leer(c)
             if not isinstance(d, dict):
@@ -91,10 +92,22 @@ def limpiar():
             if d is None and f.exists():
                 f.replace(c / "cancion.json.mal")
             cambiar(c, titulo=(d or {}).get("titulo") or "Canción recuperada", lista=True,
-                    fecha=(d or {}).get("fecha") or (c / "guitar.wav").stat().st_mtime,
-                    ia=(c / "lead_ia.wav").exists(), coros=(c / "coros.wav").exists())
+                    fecha=(d or {}).get("fecha") or motor.ruta_pista(c, "guitar").stat().st_mtime,
+                    ia=bool(motor.ruta_pista(c, "lead_ia")), coros=bool(motor.ruta_pista(c, "coros")))
         except OSError as e:
             print("No se pudo recuperar", c.name, repr(e))
+
+
+def compactar():
+    """Pasa a FLAC las canciones separadas con versiones anteriores, sin estorbar a las separaciones."""
+    for c in list(CANCIONES.iterdir()):
+        for n in sorted(PISTAS):
+            try:
+                with turno:
+                    if (c / "cancion.json").exists():
+                        motor.compactar(c, n)
+            except Exception as e:  # la pista WAV sigue ahí: se intentará la próxima vez
+                print("No se pudo compactar", c.name, n, repr(e))
 
 
 @app.get("/")
@@ -106,19 +119,32 @@ def inicio():
 def estado():
     d, nombre = motor.dispositivo()
     c = [dict(id=c.name, titulo=d["titulo"], fecha=d["fecha"]) for c, d in lista() if d.get("lista")]
-    return jsonify(gpu=d.type == "cuda", nombre=nombre, canciones=sorted(c, key=lambda x: -x["fecha"]))
+    return jsonify(version=VERSION, gpu=d.type == "cuda", nombre=nombre, canciones=sorted(c, key=lambda x: -x["fecha"]))
 
 
 def trabajar(i, instrumentos):
     t, c = trabajos[i], CANCIONES / i
     nueva = not leer(c).get("lista")
+
+    def aviso(fase, f, d):
+        if t["cancelar"]:
+            raise motor.Cancelado
+        t.update(fase=fase, progreso=f, detalle=d)
     try:
-        with turno:
-            notas = motor.separar(next(c.glob("original*")), c, DATOS / "modelos", instrumentos,
-                                  lambda fase, f, d: t.update(fase=fase, progreso=f, detalle=d))
+        while not turno.acquire(timeout=.3):
+            aviso("Esperando a que termine otra tarea", 0, "")
+        try:
+            notas = motor.separar(next(c.glob("original*")), c, DATOS / "modelos", instrumentos, aviso)
+        finally:
+            turno.release()
         cambiar(c, lista=True, notas=notas, instrumentos=instrumentos,
-                ia=(c / "lead_ia.wav").exists(), coros=(c / "coros.wav").exists())
+                ia=bool(motor.ruta_pista(c, "lead_ia")), coros=bool(motor.ruta_pista(c, "coros")))
         t["estado"] = "lista"
+        return
+    except motor.Cancelado:
+        if nueva:
+            shutil.rmtree(c, ignore_errors=True)
+        t["estado"] = "cancelada"
         return
     except motor.ErrorApp as e:
         t.update(estado="error", error=str(e))
@@ -153,8 +179,14 @@ def separar(i):
     ins["guitarras"] = max(0, min(3, int(e.get("guitarras", 0))))
     ins["otros"] = [str(x)[:40] for x in e.get("otros", [])][:20]
     leer(c)
-    trabajos[i] = dict(estado="en marcha", fase="Preparando", progreso=0, detalle="")
+    trabajos[i] = dict(estado="en marcha", fase="Preparando", progreso=0, detalle="", cancelar=False)
     threading.Thread(target=trabajar, args=(i, ins), daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.post("/api/trabajo/<i>/cancelar")
+def cancelar(i):
+    (trabajos.get(i) or abort(404))["cancelar"] = True  # se atiende en el siguiente aviso
     return jsonify(ok=True)
 
 
@@ -174,6 +206,15 @@ def ajustes(i):
     return jsonify(ok=True)
 
 
+@app.post("/api/cancion/<i>/titulo")
+def titulo(i):
+    c, nuevo = carpeta(i), " ".join(str(request.get_json().get("titulo", "")).split())[:120]
+    if not nuevo:
+        abort(400)
+    cambiar(c, titulo=nuevo)
+    return jsonify(titulo=nuevo)
+
+
 @app.post("/api/cancion/<i>/borrar")
 def borrar(i):
     if trabajos.get(i, {}).get("estado") == "en marcha":
@@ -184,10 +225,10 @@ def borrar(i):
 
 @app.get("/api/cancion/<i>/pista/<n>")
 def pista(i, n):
-    f = carpeta(i) / f"{n}.wav"
-    if n not in PISTAS or not f.exists():
+    f = motor.ruta_pista(carpeta(i), n) if n in PISTAS else None
+    if not f:
         abort(404)
-    return send_file(f, mimetype="audio/wav")
+    return send_file(f, mimetype="audio/" + f.suffix[1:])
 
 
 def elegir_destino(nombre, tipo):
@@ -263,6 +304,7 @@ def principal():
     if sys.platform == "win32" and ya_abierta():
         return
     limpiar()
+    threading.Thread(target=compactar, daemon=True).start()
     srv = make_server("127.0.0.1", int(os.environ.get("SG_PUERTO") or 0), app, threaded=True, request_handler=Callado)
     url = f"http://127.0.0.1:{srv.server_port}/?clave={CLAVE}"
     if "--navegador" in sys.argv:  # para desarrollar en otros sistemas

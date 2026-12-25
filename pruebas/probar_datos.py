@@ -1,4 +1,4 @@
-"""Comprueba las descargas, el guardado de pistas y la limpieza al arrancar. No usa internet ni tus canciones.
+"""Comprueba las descargas, el guardado de pistas, la limpieza al arrancar, cancelar y cambiar nombres. No usa internet ni tus canciones.
 
     python pruebas/probar_datos.py
 """
@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -84,26 +85,48 @@ assert (Path(tmp.name) / "modelos/nada/m.parcial").stat().st_size == 500  # se c
 print("Descargas: bien")
 
 # ---------- pistas ----------
-f, x = Path(tmp.name) / "p.wav", torch.randn(2, 44100) * .1
+C = Path(tmp.name) / "pistas"
+C.mkdir()
+x = torch.randn(2, 44100) * .1
+x[0, 100], x[1, 200] = 1.7, -3.9  # una pista separada puede pasar de 1
 escribir = soundfile.write
 
 
 def a_medias(ruta, *a, **k):
-    Path(ruta).write_bytes(b"RIFF")
+    Path(ruta).write_bytes(b"fLaC")
     raise OSError("disco lleno")
 
 
 soundfile.write = a_medias
 try:
-    motor.guardar(f, x)
+    motor.guardar(C, "p", x)
     raise AssertionError("debía fallar")
 except OSError:
     pass
 soundfile.write = escribir
-assert not f.exists() and not Path(f"{f}.tmp").exists()
-motor.guardar(f, x)
-assert torch.equal(motor.leer_pista(f), x)
+assert not list(C.iterdir())
+motor.guardar(C, "p", x)
+assert motor.ruta_pista(C, "p").name == "p.flac" and (motor.leer_pista(C, "p") - x).abs().max() < 1e-5
+motor.guardar(C, "alta", x * 2)  # no cabe en FLAC
+assert motor.ruta_pista(C, "alta").name == "alta.wav" and torch.equal(motor.leer_pista(C, "alta"), x * 2)
 print("Guardado de pistas: bien")
+
+vieja = lambda n, y: soundfile.write(str(C / f"{n}.wav"), y.numpy().T, 44100, subtype="FLOAT", format="WAV")
+vieja("v", x)
+motor.compactar(C, "v")
+assert not (C / "v.wav").exists() and (motor.leer_pista(C, "v") - x).abs().max() < 1e-5
+vieja("v", x * .5)  # el FLAC que hay no coincide: no se puede perder el WAV
+motor.compactar(C, "v")
+assert (C / "v.wav").exists() and not (C / "v.flac").exists()
+motor.compactar(C, "alta")
+assert (C / "alta.wav").exists()
+(C / "rota.wav").write_bytes(b"RIFF")
+try:
+    motor.compactar(C, "rota")
+except Exception:
+    pass
+assert (C / "rota.wav").exists() and not (C / "rota.flac").exists()
+print("Compactar pistas antiguas: bien")
 
 # ---------- limpieza al arrancar ----------
 
@@ -146,3 +169,58 @@ assert leer(casi)["titulo"] == "Casi" and leer(casi)["lista"]
 titulos = {c["titulo"] for c in app.app.test_client().get("/api/estado", headers={"X-Clave": app.CLAVE}).json["canciones"]}
 assert titulos == {"Buena", "Casi", "En uso", "Canción recuperada"}
 print("Limpieza al arrancar: bien")
+
+# ---------- cancelar y cambiar el nombre ----------
+web, H = app.app.test_client(), {"X-Clave": app.CLAVE}
+
+
+def separar_falso(entrada, salida, modelos, instrumentos, aviso):
+    while True:
+        aviso("Separando", .5, "")
+        time.sleep(.01)
+
+
+def cancelar(i):
+    assert web.post(f"/api/cancion/{i}/separar", json=dict(guitarras=1), headers=H).status_code == 200
+    time.sleep(.1)
+    web.post(f"/api/trabajo/{i}/cancelar", headers=H)
+    for _ in range(300):
+        if (e := web.get(f"/api/trabajo/{i}", headers=H).json["estado"]) != "en marcha":
+            return e
+        time.sleep(.01)
+
+
+bien, motor.separar = motor.separar, separar_falso
+nueva = web.post("/api/subir?nombre=Nueva.mp3", data=b"x", headers=H).json["id"]
+assert cancelar(nueva) == "cancelada" and not (app.CANCIONES / nueva).exists()
+antes = leer(buena)
+assert cancelar(buena.name) == "cancelada" and leer(buena) == antes and motor.ruta_pista(buena, "bass")
+with app.turno:  # también mientras espera su turno
+    assert cancelar(buena.name) == "cancelada"
+assert not app.turno.locked()
+
+
+def modelo_cancelado(*a):
+    raise motor.Cancelado
+
+
+# separar() no debe confundir la cancelación con un fallo del modelo
+motor.separar, usar = bien, motor._usar
+motor._usar = modelo_cancelado
+for ins in (dict(guitarras=2), dict(voz=True, coros=True)):
+    c = app.CANCIONES / ("1" * 12)
+    c.mkdir(exist_ok=True)
+    for n in P:
+        motor.guardar(c, n, x)
+    try:
+        motor.separar(None, c, None, ins, lambda *a: None)
+        raise AssertionError("debía cancelarse")
+    except motor.Cancelado:
+        pass
+motor._usar = usar
+print("Cancelar: bien")
+
+assert web.post(f"/api/cancion/{buena.name}/titulo", json=dict(titulo="  Otro   «nombre»/1 "), headers=H).json["titulo"] == "Otro «nombre»/1"
+assert leer(buena) == {**antes, "titulo": "Otro «nombre»/1"}
+assert web.post(f"/api/cancion/{buena.name}/titulo", json=dict(titulo="  "), headers=H).status_code == 400
+print("Cambiar el nombre: bien")

@@ -47,6 +47,7 @@ section.p{background:var(--panel);padding:1.2rem}
 .chk:has(:checked){border-color:var(--tinta);background:var(--fondo)}
 .chk input{accent-color:var(--tinta);width:1.05rem;height:1.05rem;margin:0}
 .cancion{display:flex;border-bottom:1.5px solid var(--linea)}.cancion button{border:0;border-radius:0;background:none}.cancion button:first-child{flex:1;text-align:left;padding:.7rem .2rem;overflow-wrap:anywhere}.cancion button:hover{background:var(--panel)}
+.cancion form{display:flex;flex:1;gap:.5rem;padding:.35rem .2rem}.cancion input{flex:1;min-width:0;padding:.35rem .5rem;border:1.5px solid var(--tinta);border-radius:4px;background:#fff}.cancion form button,.cancion form button:first-child{flex:none;padding:.35rem .8rem;border:1.5px solid var(--tinta);border-radius:4px}
 select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;background:#fff;max-width:100%}
 .fila{display:grid;grid-template-columns:minmax(4.6rem,9rem) 1fr auto auto auto;gap:.55rem;align-items:center;padding:.38rem 0;border-bottom:1px solid var(--linea)}
 .fila button{padding:.2rem .5rem;font-size:.9rem}.fila button[aria-pressed=true]{background:var(--tinta);color:#fff}
@@ -60,6 +61,7 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
 <div id="v-inicio">
   <label id="soltar"><input type="file" id="archivo" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg"><strong>Suelta aquí una canción</strong>o haz clic para elegirla. MP3, WAV, FLAC o M4A.</label>
   <div id="recientes" hidden><h2>Canciones ya separadas</h2><ul></ul></div>
+  <p class="nota" id="version" style="margin-top:2rem"></p>
 </div>
 <div id="v-form" hidden><form id="form">
   <h2>¿Qué suena en la canción?</h2>
@@ -69,7 +71,7 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
   <fieldset><legend>Otros instrumentos</legend><div id="f-otros"></div><p class="nota">Estos salen todos juntos en una sola pista: el programa no puede separarlos entre sí.</p></fieldset>
   <button class="principal" id="f-ok"></button> <button type="button" id="f-no">Cancelar</button>
 </form></div>
-<div id="v-progreso" hidden><div id="progreso"><strong id="fase" aria-live="polite"></strong><progress id="pbar" max="1"></progress><div id="detalle" class="nota"></div></div></div>
+<div id="v-progreso" hidden><div id="progreso"><strong id="fase" aria-live="polite"></strong><progress id="pbar" max="1"></progress><div id="detalle" class="nota"></div><button id="cancelar" style="margin-top:1rem" hidden>Cancelar</button></div></div>
 <div id="v-editor" hidden>
   <div class="barra">
     <button id="play" class="principal" style="min-width:6.5rem">Tocar</button><button id="cero">Al principio</button><span id="tiempo"></span>
@@ -95,7 +97,7 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
 </div>
 </main>
 <script>
-const $=s=>document.querySelector(s), SR=44100, CLAVE='__CLAVE__';
+const $=s=>document.querySelector(s), SR=44100, ESCALA=4, CLAVE='__CLAVE__';
 const OTROS=['Sintetizador','Teclados','Órgano','Cuerdas','Violín','Trompeta y metales','Saxofón','Flauta','Armónica','Acordeón','Efectos'];
 let ctx,id,info,canales=[],fijos={},buf={},pic={},partes=[],mez={},dur=0,sel=0,sonando=false,pos=0,t0=0,fuentes=[],nodos=null,gen=0,pendiente=null;
 
@@ -111,14 +113,23 @@ function aviso(t){$('#aviso').hidden=!t;$('#aviso').textContent=t||''}
 async function inicio(){
   parar();gen++;buf={};pic={};id=null;vista('inicio');$('#titulo').textContent='Divisigence';
   const e=await(await pide('/api/estado')).json();
-  $('#equipo').textContent=e.gpu?'Usando '+e.nombre:'Sin tarjeta gráfica';
+  $('#version').textContent='Divisigence '+e.version;$('#equipo').textContent=e.gpu?'Usando '+e.nombre:'Sin tarjeta gráfica';
   if(!e.gpu)aviso('No se detecta una tarjeta NVIDIA utilizable. Funcionará con el procesador, pero mucho más despacio. Prueba a actualizar el controlador de NVIDIA.');
   $('#recientes ul').replaceChildren(...e.canciones.map(c=>{
     const li=el('li','',{className:'cancion'}),b=el('button',c.titulo,{onclick:()=>{aviso('');abrir(c.id)}}),x=el('button','Borrar');
     x.setAttribute('aria-label','Borrar '+c.titulo);x.onblur=()=>x.textContent='Borrar';
     x.onclick=async()=>{if(x.textContent==='Borrar')return x.textContent='¿Borrar del todo?';await envia(`/api/cancion/${c.id}/borrar`);inicio()};
-    li.append(b,x);return li}));
+    const m=el('button','Cambiar nombre');m.setAttribute('aria-label','Cambiar el nombre de '+c.titulo);m.onclick=()=>renombrar(li,c);
+    li.append(b,m,x);return li}));
   $('#recientes').hidden=!e.canciones.length;
+}
+
+function renombrar(li,c){
+  const antes=[...li.childNodes],f=el('form'),i=el('input','',{value:c.titulo,maxLength:120,required:true}),no=el('button','Cancelar',{type:'button'});
+  const dejar=()=>{li.replaceChildren(...antes);antes[1].focus()};
+  i.setAttribute('aria-label','Nombre de la canción');f.append(i,el('button','Guardar'),no);no.onclick=dejar;f.onkeydown=e=>{if(e.key==='Escape')dejar()};
+  f.onsubmit=e=>{e.preventDefault();fallo(async()=>{const r=await enviaJSON(`/api/cancion/${c.id}/titulo`,{titulo:i.value});if(!r.ok)throw Error('No se pudo cambiar el nombre.');await inicio()})};
+  li.replaceChildren(f);i.select();
 }
 
 /* ---------- qué instrumentos hay ---------- */
@@ -149,14 +160,16 @@ $('#editar').onclick=()=>{parar();const n=id;formulario(info.titulo,instr(),'Apl
 async function fallo(f){try{await f()}catch(e){await inicio().catch(()=>{});aviso(e instanceof TypeError?'La aplicación ha dejado de responder. Ciérrala y vuelve a abrirla.':e.message)}}
 async function separar(n,ins){
   const r=await enviaJSON(`/api/cancion/${n}/separar`,ins);if(!r.ok)throw Error('No se pudo empezar la separación.');
-  vista('progreso');
-  for(;;){
+  vista('progreso');const b=$('#cancelar');b.hidden=false;b.disabled=false;b.textContent='Cancelar';
+  b.onclick=()=>{b.disabled=true;b.textContent='Cancelando';envia(`/api/trabajo/${n}/cancelar`).catch(()=>{})};
+  try{for(;;){
     const t=await(await pide('/api/trabajo/'+n)).json();
-    if(t.estado==='lista')return abrir(n);
+    if(t.estado==='lista'){b.hidden=true;return abrir(n)}
+    if(t.estado==='cancelada'){b.hidden=true;return info?.id===n?abrir(n):inicio()}
     if(t.estado==='error')throw Error(t.error);
     $('#fase').textContent=t.fase;$('#detalle').textContent=t.detalle||(t.progreso?Math.round(t.progreso*100)+' %':'');$('#pbar').value=t.progreso;
     await new Promise(r=>setTimeout(r,400));
-  }
+  }}finally{b.hidden=true}
 }
 $('#archivo').onchange=e=>{elegir(e.target.files[0]);e.target.value=''};
 const z=$('#soltar');
@@ -203,14 +216,15 @@ const necesarias=()=>{const s=new Set(Object.keys(fijos));for(const c of canales
 /* ---------- carga ---------- */
 async function pista(n){
   if(buf[n])return;const g=gen,r=await pide(`/api/cancion/${id}/pista/${n}`);if(!r.ok)throw Error('falta la pista '+n);
-  const b=await ctx.decodeAudioData(await r.arrayBuffer());if(g===gen)buf[n]=b;
+  const b=await ctx.decodeAudioData(await r.arrayBuffer());if(r.headers.get('Content-Type').includes('flac'))for(let h=0;h<b.numberOfChannels;h++){const d=b.getChannelData(h);for(let i=0;i<d.length;i++)d[i]*=ESCALA} // ver guardar() en motor.py
+  if(g===gen)buf[n]=b;
 }
 function nivel(cmp){const ks=Object.keys(cmp),n=buf[ks[0]].length;let a=0,q=0;for(let h=0;h<2;h++){const d=ks.map(k=>buf[k].getChannelData(h));for(let i=0;i<n;i+=11){let x=0;for(let k=0;k<ks.length;k++)x+=d[k][i]*cmp[ks[k]];a+=x*x;q++}}return Math.sqrt(a/q)}
 async function abrir(i){
   parar();gen++;const g=gen;id=i;buf={};pic={};ctx??=new AudioContext({sampleRate:SR});
   vista('progreso');$('#fase').textContent='Abriendo las pistas';$('#detalle').textContent='';$('#pbar').removeAttribute('value');
   try{
-    info=await(await pide('/api/cancion/'+i)).json();$('#titulo').textContent=info.titulo;hacerCanales();
+    info={...await(await pide('/api/cancion/'+i)).json(),id:i};$('#titulo').textContent=info.titulo;hacerCanales();
     const a=info.ajustes||{},mets=metodos().map(m=>m[0]),ords=ORDENES().map(o=>o[0]);
     partes=(a.partes?.length?a.partes:[{ini:0}]).map(p=>{ // también entiende los ajustes de la primera versión
       const toca=Array.isArray(p.toca)?p.toca:{sol:['sol'],rit:['rit'],todo:['sol','rit']}[p.toca]||[],orden=p.orden||(p.cambiar?'102':'012');

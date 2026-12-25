@@ -90,7 +90,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(h);
             return 0;
         }
-        if (MessageBoxW(h, L"La preparación no ha terminado.\n\nComprueba la conexión a internet y que tengas unos 10 GB "
+        if (MessageBoxW(h, L"La preparación no ha terminado.\n\nComprueba la conexión a internet y que tengas unos 15 GB "
                            L"libres, y vuelve a abrir la aplicación: seguirá desde donde se quedó.\n\n¿Quieres ver los detalles del error?",
                         TITULO, MB_YESNO | MB_ICONWARNING) == IDYES)
             ShellExecuteW(NULL, L"open", L"notepad.exe", registro, NULL, SW_SHOW);

@@ -63,8 +63,12 @@ Section "Uninstall"
   RMDir /r "$0\python"
   RMDir /r "$0\uv"
   RMDir /r "$0\cache"
-  RMDir /r "$0\modelos"
   Delete "$0\*.txt"
+  IfFileExists "$0\modelos\*.*" 0 sin_modelos
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "¿Borrar también los modelos descargados? Ocupan entre 1 y 2 GB. Si piensas volver a instalar la aplicación, responde No y no tendrás que descargarlos otra vez." /SD IDNO IDNO sin_modelos
+  RMDir /r "$0\modelos"
+sin_modelos:
+  RMDir "$0\modelos"
   IfFileExists "$0\canciones\*.*" 0 sin_canciones
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "¿Borrar también las canciones que has separado?" /SD IDNO IDNO sin_canciones
   RMDir /r "$0\canciones"

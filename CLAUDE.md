@@ -14,10 +14,12 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 
 ## Cómo encaja el audio
 
+- Las pistas se guardan en FLAC divididas por `ESCALA` (en `motor.py` y en `index.html`, con el mismo valor), porque pueden pasar de 1. Usar siempre `guardar()`, `leer_pista()` y `ruta_pista()`. Las WAV de versiones anteriores se convierten al arrancar (`compactar()`).
+- `aviso()` lanza `Cancelado` si el usuario cancela: cualquier `except Exception` alrededor de un modelo debe dejarla pasar.
 - Primero 6 pistas (BS-Roformer SW). `other` se recalcula como el original menos el resto.
-- `lead_ia.wav` sale de la pista de guitarra. La rítmica NO se guarda: es guitarra menos solista.
-- `rit_der.wav` (tercera guitarra) es la parte de la rítmica situada a la derecha.
-- `coros.wav` sale de la pista de voces. La voz principal es voces menos coros.
+- `lead_ia` sale de la pista de guitarra. La rítmica NO se guarda: es guitarra menos solista.
+- `rit_der` (tercera guitarra) es la parte de la rítmica situada a la derecha.
+- `coros` sale de la pista de voces. La voz principal es voces menos coros.
 - En `index.html` cada canal es una suma de pistas con signo (`hacerCanales`, `compGuit`). Regla que hay que mantener: con todo activado, la suma es la canción original.
 - Los instrumentos sin marcar van a `otros` o al canal «Resto», que se oculta si apenas suena.
 - Reproducción y exportación comparten `montar()` y `ganancias()`. No duplicar esa lógica.
@@ -48,7 +50,7 @@ El instalador y el desinstalador no siguen mientras la aplicación esté abierta
 
 ## Cuidado con
 
-- Las pistas se escriben con `motor.guardar()`, que solo les da su nombre cuando están enteras: `separar()` da por buena cualquier `.wav` que exista.
+- Las pistas se escriben con `motor.guardar()`, que solo les da su nombre cuando están enteras: `separar()` da por buena cualquier pista que exista.
 - Cada dirección de un modelo lleva el SHA-256 de su archivo. Si cambia una, hay que cambiar también el hash.
 - No subir modelos, canciones ni audio al repositorio. Los modelos no tienen una licencia clara.
 - PyTorch 2.7.1: cu128 para RTX 50 y cu126 para el resto. Las versiones nuevas dejan fuera tarjetas antiguas.

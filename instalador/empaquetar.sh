@@ -10,6 +10,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 D="$T/paquete"; mkdir -p "$D" ../dist
 
 cp -r ../app "$D/app"
+echo "$V" > "$D/app/version.txt"
 find "$D" -name __pycache__ -prune -exec rm -rf {} +
 cp ../LICENSE "$D/LICENCIA.txt"
 

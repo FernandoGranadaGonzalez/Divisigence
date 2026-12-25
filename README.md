@@ -10,12 +10,13 @@ Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu m
 - Separa voz, coros, batería, bajo, piano y hasta tres guitarras. El resto (sintetizador, cuerdas, vientos…) sale en una sola pista.
 - Divide la canción en partes y, en cada una, quita lo que vas a tocar tú.
 - Guarda el resultado en MP3 o WAV, y también cada pista por separado.
+- Conserva las canciones separadas, comprimidas sin pérdida audible, y permite cambiarles el nombre.
 
 ## Instalación
 
 Descarga el instalador de la sección **Releases** y ábrelo. La primera vez que uses la aplicación descargará varios GB.
 
-- Windows 10 u 11 de 64 bits y unos 10 GB libres.
+- Windows 10 u 11 de 64 bits y unos 15 GB libres. Parte de ese espacio solo se usa durante la primera preparación.
 - Recomendada una tarjeta NVIDIA. Sin ella funciona, pero mucho más despacio.
 - El instalador no está firmado, así que Windows puede mostrar un aviso: «Más información» y «Ejecutar de todas formas».
 
