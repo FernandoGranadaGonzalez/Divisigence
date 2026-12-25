@@ -28,7 +28,7 @@ sys.path.insert(0, str(AQUI))
 import motor  # noqa: E402
 
 CLAVE = os.environ.get("SG_CLAVE") or secrets.token_urlsafe(24)
-PISTAS = {*motor.PISTAS_6, "lead_ia", "lead_izq", "lead_der", "rit_der", "coros"}
+PISTAS = {*motor.PISTAS_6, "lead_ia", "lead_izq", "lead_der", "rit_der", "voz_ia"}
 VERSION = (AQUI / "version.txt").read_text().strip() if (AQUI / "version.txt").exists() else "en desarrollo"  # lo crea empaquetar.sh
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 2 << 30
@@ -71,6 +71,16 @@ def lista():
             yield c, {}
 
 
+def corregir_coros():
+    """Hasta la 2.1.0 la voz principal se guardaba con el nombre «coros». El audio es bueno: basta con renombrarlo."""
+    for c in CANCIONES.iterdir():
+        try:
+            if (f := motor.ruta_pista(c, "coros")) and not motor.ruta_pista(c, "voz_ia"):
+                f.replace(c / f"voz_ia{f.suffix}")
+        except OSError as e:  # se intentará la próxima vez
+            print("No se pudieron corregir los coros de", c.name, repr(e))
+
+
 def limpiar():
     """Borra lo que se quedó a medias al cerrar la aplicación. Una canción con sus pistas no se borra nunca."""
     for c in [c for c in CANCIONES.iterdir() if c.is_dir()]:
@@ -93,7 +103,7 @@ def limpiar():
                 f.replace(c / "cancion.json.mal")
             cambiar(c, titulo=(d or {}).get("titulo") or "Canción recuperada", lista=True,
                     fecha=(d or {}).get("fecha") or motor.ruta_pista(c, "guitar").stat().st_mtime,
-                    ia=bool(motor.ruta_pista(c, "lead_ia")), coros=bool(motor.ruta_pista(c, "coros")))
+                    ia=bool(motor.ruta_pista(c, "lead_ia")), coros=bool(motor.ruta_pista(c, "voz_ia")))
         except OSError as e:
             print("No se pudo recuperar", c.name, repr(e))
 
@@ -138,7 +148,7 @@ def trabajar(i, instrumentos):
         finally:
             turno.release()
         cambiar(c, lista=True, notas=notas, instrumentos=instrumentos,
-                ia=bool(motor.ruta_pista(c, "lead_ia")), coros=bool(motor.ruta_pista(c, "coros")))
+                ia=bool(motor.ruta_pista(c, "lead_ia")), coros=bool(motor.ruta_pista(c, "voz_ia")))
         t["estado"] = "lista"
         return
     except motor.Cancelado:
@@ -303,6 +313,7 @@ def principal():
     global ventana
     if sys.platform == "win32" and ya_abierta():
         return
+    corregir_coros()
     limpiar()
     threading.Thread(target=compactar, daemon=True).start()
     srv = make_server("127.0.0.1", int(os.environ.get("SG_PUERTO") or 0), app, threaded=True, request_handler=Callado)

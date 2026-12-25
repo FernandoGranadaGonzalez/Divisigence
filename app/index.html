@@ -187,7 +187,7 @@ function hacerCanales(){
   if(i.guitarras===1)pon('sol','Guitarra',{guitar:1},'#bd3319');
   else if(i.guitarras>1){pon('sol','Solista',null,'#bd3319');pon('rit',i.guitarras>2?'Rítmica 1':'Rítmica',null,'#1d5c9e');if(i.guitarras>2)pon('rit2','Rítmica 2',null,'#6b3f94')}
   else resto.guitar=1;
-  if(i.voz&&i.coros&&info.coros){pon('voz','Voz',{vocals:1,coros:-1});pon('coros','Coros',{coros:1})}
+  if(i.voz&&i.coros&&info.coros){pon('voz','Voz',{voz_ia:1});pon('coros','Coros',{vocals:1,voz_ia:-1})}
   else if(i.voz||i.coros)pon('voz',i.voz&&i.coros?'Voz y coros':i.voz?'Voz':'Coros',{vocals:1});
   else resto.vocals=1;
   if(i.bateria||i.percusion)pon('bat',i.bateria&&i.percusion?'Batería y percusión':i.bateria?'Batería':'Percusión',{drums:1});else resto.drums=1;

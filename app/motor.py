@@ -346,11 +346,11 @@ def separar(entrada, salida, modelos, instrumentos, aviso):
         if instrumentos["guitarras"] >= 3 and hay("lead_ia") and not hay("rit_der"):
             guardar(salida, "rit_der", por_lado(g - leer_pista(salida, "lead_ia"), 1))
 
-    if instrumentos.get("voz") and instrumentos.get("coros") and not hay("coros"):
+    if instrumentos.get("voz") and instrumentos.get("coros") and not hay("voz_ia"):
         try:
-            # El modelo quita la voz principal: de la pista de voces quedan los coros
-            guardar(salida, "coros", _usar(MODELO_COROS, modelos, lambda r: cargar_mel(r, 6), leer_pista(salida, "vocals"),
-                                           1, aviso, "coros", "Separando voz y coros")[0])
+            # El modelo devuelve la voz principal (comprobado con el real). Los coros son voces menos voz_ia
+            guardar(salida, "voz_ia", _usar(MODELO_COROS, modelos, lambda r: cargar_mel(r, 6), leer_pista(salida, "vocals"),
+                                            1, aviso, "coros", "Separando voz y coros")[0])
         except Cancelado:
             raise
         except Exception as e:

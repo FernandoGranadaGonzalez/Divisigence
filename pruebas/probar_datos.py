@@ -217,8 +217,23 @@ for ins in (dict(guitarras=2), dict(voz=True, coros=True)):
         raise AssertionError("debía cancelarse")
     except motor.Cancelado:
         pass
-motor._usar = usar
 print("Cancelar: bien")
+
+# ---------- voz y coros ----------
+# El modelo real devuelve la voz principal. Con la mezcla entera quita los instrumentos: así se comprobó
+voz, resto = torch.randn(2, 44100) * .1, torch.randn(2, 44100) * .02
+motor.guardar(c, "vocals", voz + resto)
+motor._usar = lambda *a: voz[None]
+motor.separar(None, c, None, dict(voz=True, coros=True), lambda *a: None)
+motor._usar = usar
+assert (motor.leer_pista(c, "voz_ia") - voz).abs().max() < 1e-5 and not motor.ruta_pista(c, "coros")
+html = (Path(app.__file__).parent / "index.html").read_text("utf-8")
+assert "pon('voz','Voz',{voz_ia:1});pon('coros','Coros',{vocals:1,voz_ia:-1})" in html
+motor.ruta_pista(c, "voz_ia").replace(c / "coros.flac")  # así la guardaba la 2.1.0
+app.corregir_coros()
+app.corregir_coros()
+assert not motor.ruta_pista(c, "coros") and (motor.leer_pista(c, "voz_ia") - voz).abs().max() < 1e-5
+print("Voz y coros: bien")
 
 assert web.post(f"/api/cancion/{buena.name}/titulo", json=dict(titulo="  Otro   «nombre»/1 "), headers=H).json["titulo"] == "Otro «nombre»/1"
 assert leer(buena) == {**antes, "titulo": "Otro «nombre»/1"}

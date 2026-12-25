@@ -19,7 +19,7 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - Primero 6 pistas (BS-Roformer SW). `other` se recalcula como el original menos el resto.
 - `lead_ia` sale de la pista de guitarra. La rítmica NO se guarda: es guitarra menos solista.
 - `rit_der` (tercera guitarra) es la parte de la rítmica situada a la derecha.
-- `coros` sale de la pista de voces. La voz principal es voces menos coros.
+- `voz_ia` (voz principal) sale de la pista de voces. Los coros NO se guardan: son voces menos `voz_ia`. Hasta la 2.1.0 ese archivo se llamaba `coros` y salían intercambiados; `corregir_coros()` lo renombra al arrancar.
 - En `index.html` cada canal es una suma de pistas con signo (`hacerCanales`, `compGuit`). Regla que hay que mantener: con todo activado, la suma es la canción original.
 - Los instrumentos sin marcar van a `otros` o al canal «Resto», que se oculta si apenas suena.
 - Reproducción y exportación comparten `montar()` y `ganancias()`. No duplicar esa lógica.
@@ -58,6 +58,5 @@ El instalador y el desinstalador no siguen mientras la aplicación esté abierta
 
 ## Sin comprobar todavía (25-12-2026)
 
-- Separación de coros con el modelo real, en particular que voz y coros no salgan intercambiados.
 - El flujo de GitHub Actions.
 - El instalador se probó en Wine. El usuario confirmó que la versión 1 (navegador) funcionaba en su PC con NVIDIA.
