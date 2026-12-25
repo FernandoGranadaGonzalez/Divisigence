@@ -8,7 +8,8 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - `app/motor.py`: descarga de modelos, inferencia por trozos y audio. `separar()` calcula solo las pistas que faltan.
 - `app/index.html`: toda la interfaz, en un solo archivo y sin dependencias externas.
 - `app/roformer/`: modelos tomados de python-audio-separator (MIT), con cambios mínimos. No reescribir.
-- `app/preparar.py`: instala PyTorch y dependencias. Lo ejecuta el lanzador la primera vez.
+- `app/preparar.py`: instala PyTorch y dependencias, y cambia de versión. Lo ejecuta el lanzador cuando falta una de sus marcas.
+- `app/ligero.py`: detecta la tarjeta y quita de PyTorch lo que no se usa.
 - `instalador/`: lanzador en C, instalador NSIS y `empaquetar.sh`.
 - `pruebas/`: comprobaciones que no necesitan modelos.
 
@@ -31,6 +32,14 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - `guardar()` llama a `anotar()`, que compara las partes y la mezcla con la copia anterior: todo cambio que acabe en `actualizar()` se puede deshacer sin hacer nada más. «Escuchar», la velocidad y la tonalidad quedan fuera a propósito.
 - `/api/novedad` es la única conexión que no descarga modelos. Solo se hace si la persona marca la casilla (`preferencias.json`); no activarla por defecto. Una copia «en desarrollo» nunca avisa.
 
+## PyTorch: versiones y tamaño
+
+- `torch==2.7.1+cu126` (o cu128) si hay una tarjeta NVIDIA en el registro de Windows; si no, `+cpu`. `edicion.txt` guarda lo que se haya pedido desde la aplicación.
+- `ligero.aligerar()` aparta archivos, hace una separación diminuta en otro proceso y los borra solo si sale bien. Lo que quita de NVIDIA (cuDNN y otras) vale mientras los modelos **no usen convoluciones, LSTM ni números al azar en la tarjeta**. Con un modelo nuevo, añadirlo a `prueba()` y volver a comprobarlo.
+- Marcas en la carpeta de datos: `instalado-2.txt` (todo instalado) y `ligero-1.txt` (aligerado). Si falta la segunda, solo aligera y no descarga.
+- Cambiar de versión: `/api/edicion` escribe `edicion.txt`, pasa `instalado-2.txt` a `cambiando.txt`, abre el lanzador y se cierra. Si la descarga falla, `preparar.py` recupera la marca y deja `mensaje.txt` para enseñarlo.
+- `motor.preferido`: con «nvidia», si la tarjeta falla hay error; con «auto», sigue con el procesador.
+
 ## Nombre
 
 La aplicación se llama Divisigence; hasta la 2.0.0 era «Separador de guitarras». Conservan el nombre antiguo a propósito, para que quien actualice no pierda canciones ni vuelva a descargar varios GB: la carpeta de datos `SeparadorGuitarras`, la de instalación y la clave de desinstalación `SeparadorDeGuitarras`, el mutex de `app.py` y las variables `SG_*`. No renombrarlos sin migrar los datos.
@@ -44,6 +53,7 @@ Con la aplicación ya instalada, en PowerShell y con la aplicación cerrada:
     & $py app\app.py --navegador      # imprime una URL, para depurar
     & $py pruebas\probar_motor.py
     & $py pruebas\probar_datos.py
+    & $py pruebas\probar_ligero.py
     node pruebas\probar_sonido.js     # necesita Node.js
 
 Datos en `%LOCALAPPDATA%\SeparadorGuitarras`: `env`, `modelos`, `canciones`, `registro.txt` (aplicación) e `instalacion.txt` (preparación). `SG_DATOS` cambia esa carpeta: úsala en pruebas para no tocar las canciones del usuario.

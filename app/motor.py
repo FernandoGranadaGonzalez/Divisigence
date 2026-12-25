@@ -54,8 +54,11 @@ class Cancelado(Exception):
     """El usuario ha cancelado. La lanza `aviso`."""
 
 
-def dispositivo():
-    if torch.cuda.is_available():
+preferido = "auto"  # «auto», «nvidia» o «cpu»: lo elige la persona y lo pone app.py
+
+
+def dispositivo(cual=None):
+    if (cual or preferido) != "cpu" and torch.cuda.is_available():
         try:  # comprueba que esta version de PyTorch admite la tarjeta
             (torch.ones(8, 8, device="cuda") @ torch.ones(8, 8, device="cuda")).sum().item()
             return torch.device("cuda"), torch.cuda.get_device_name(0)
@@ -208,6 +211,9 @@ def inferir(modelo, x, n_pistas, cfg, disp, aviso):
             torch.cuda.empty_cache()
             if trozo // 2 >= 88200:
                 trozo = trozo // 2 // 1764 * 1764
+            elif preferido == "nvidia":
+                raise ErrorApp("La tarjeta gráfica no tiene memoria suficiente. Cierra otros programas que la usen o elige "
+                               "«Automático» en «Separar con».")
             else:
                 disp, media, trozo = torch.device("cpu"), False, cfg["trozo"]
 
@@ -309,6 +315,9 @@ def separar(entrada, salida, modelos, instrumentos, aviso):
 
     aviso(fase, fraccion, detalle)
     """
+    if preferido == "nvidia" and dispositivo()[0].type != "cuda":  # mejor avisar que tardar una hora sin esperarlo
+        raise ErrorApp("No se puede usar la tarjeta NVIDIA. Actualiza su controlador, o elige «Automático» o «Procesador» en "
+                       "«Separar con», en la pantalla de inicio.")
     salida, notas = Path(salida), []
     hay = lambda n: ruta_pista(salida, n)
     for t in [*salida.glob("*.wav.tmp"), *salida.glob("*.flac.tmp")]:  # de un cierre a medias

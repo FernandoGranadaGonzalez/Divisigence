@@ -17,10 +17,12 @@ Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu m
 
 ## Instalación
 
-Descarga el instalador de la sección **Releases** y ábrelo. La primera vez que uses la aplicación descargará varios GB.
+Descarga el instalador de la sección **Releases** y ábrelo. La primera vez que uses la aplicación descargará PyTorch (de 0,2 a 3,3 GB, según tu tarjeta) y los modelos.
 
-- Windows 10 u 11 de 64 bits y unos 15 GB libres. Parte de ese espacio solo se usa durante la primera preparación.
-- Recomendada una tarjeta NVIDIA. Sin ella funciona, pero mucho más despacio.
+- Windows 10 u 11 de 64 bits.
+- Con tarjeta NVIDIA ocupa unos 3 GB y conviene tener 15 GB libres durante la preparación. Sin ella, unos 0,6 GB. Los modelos ocupan hasta 1,8 GB más.
+- Muy recomendable una tarjeta NVIDIA: se detecta sola. Sin ella, una canción puede tardar más de una hora. Las tarjetas AMD e Intel no se aprovechan.
+- En la pantalla de inicio se puede elegir si separar con la tarjeta o con el procesador.
 - El instalador no está firmado, así que Windows puede mostrar un aviso: «Más información» y «Ejecutar de todas formas».
 
 ## Límites

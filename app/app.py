@@ -27,12 +27,14 @@ from werkzeug.serving import WSGIRequestHandler, make_server  # noqa: E402
 
 warnings.filterwarnings("ignore")
 sys.path.insert(0, str(AQUI))
+import ligero  # noqa: E402
 import motor  # noqa: E402
 
 CLAVE = os.environ.get("SG_CLAVE") or secrets.token_urlsafe(24)
 PISTAS = {*motor.PISTAS_6, "lead_ia", "lead_izq", "lead_der", "rit_der", "voz_ia"}
 VERSION = (AQUI / "version.txt").read_text().strip() if (AQUI / "version.txt").exists() else "en desarrollo"  # lo crea empaquetar.sh
 PREFERENCIAS = DATOS / "preferencias.json"
+LANZADOR = AQUI.parent / "Divisigence.exe"
 REPO = "FernandoGranadaGonzalez/Divisigence"
 ULTIMA = f"https://api.github.com/repos/{REPO}/releases/latest"
 app = Flask(__name__, static_folder=None)
@@ -130,19 +132,65 @@ def inicio():
     return (AQUI / "index.html").read_text("utf-8").replace("__CLAVE__", CLAVE)
 
 
-def avisar():
+def preferencias():
+    """Con valores de fábrica para lo que falte o esté dañado."""
     try:
-        return json.loads(PREFERENCIAS.read_text("utf-8")).get("avisar") is True
-    except (OSError, ValueError, AttributeError):  # nadie lo ha pedido todavía, o archivo dañado
-        return False
+        d = json.loads(PREFERENCIAS.read_text("utf-8"))
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    return dict(avisar=d.get("avisar") is True, separar=d.get("separar") if d.get("separar") in ("nvidia", "cpu") else "auto")
+
+
+def preferir(**nuevas):
+    with escritura:
+        t = PREFERENCIAS.with_suffix(".tmp")
+        t.write_text(json.dumps(preferencias() | nuevas), "utf-8")
+        t.replace(PREFERENCIAS)
+    motor.preferido = preferencias()["separar"]
 
 
 @app.post("/api/preferencias")
-def preferencias():
-    t = PREFERENCIAS.with_suffix(".tmp")
-    t.write_text(json.dumps({"avisar": request.get_json().get("avisar") is True}), "utf-8")
-    t.replace(PREFERENCIAS)
+def guardar_preferencias():
+    preferir(**{k: v for k, v in request.get_json().items() if k in ("avisar", "separar")})
     return jsonify(ok=True)
+
+
+@app.post("/api/edicion")
+def edicion():
+    """Cambia PyTorch entre NVIDIA y procesador. Lo hace el lanzador, con la aplicación ya cerrada."""
+    e = request.get_json().get("edicion")
+    if e not in ("nvidia", "cpu") or not LANZADOR.exists():
+        abort(400)
+    if any(t["estado"] == "en marcha" for t in trabajos.values()) or turno.locked():
+        abort(409)
+    marca, cambiando = DATOS / "instalado-2.txt", DATOS / "cambiando.txt"  # ver preparar.py
+    (DATOS / "edicion.txt").write_text(e)
+    marca.replace(cambiando)
+    try:
+        subprocess.Popen([str(LANZADOR)])
+    except OSError:
+        cambiando.replace(marca)
+        (DATOS / "edicion.txt").unlink()
+        raise
+    preferir(separar="cpu" if e == "cpu" else "auto")
+    threading.Timer(.7, cerrar).start()
+    return jsonify(ok=True)
+
+
+def cerrar():
+    os._exit(0)
+
+
+def mensaje():
+    """Aviso que haya dejado la preparación. Se enseña una sola vez."""
+    f = DATOS / "mensaje.txt"
+    try:
+        m = f.read_text("utf-8")
+        f.unlink()
+        return m
+    except OSError:
+        return ""
 
 
 def numeros(v):
@@ -153,7 +201,7 @@ def numeros(v):
 @app.get("/api/novedad")
 def novedad():
     """Pregunta a GitHub por la última versión, solo si la persona lo ha activado. No envía ningún dato suyo."""
-    if not avisar():
+    if not preferencias()["avisar"]:
         return jsonify(nueva=None)
     try:
         p = urllib.request.Request(ULTIMA, headers={"User-Agent": "Divisigence", "Accept": "application/vnd.github+json"})
@@ -176,7 +224,9 @@ def descarga():
 def estado():
     d, nombre = motor.dispositivo()
     c = [dict(id=c.name, titulo=d["titulo"], fecha=d["fecha"]) for c, d in lista() if d.get("lista")]
-    return jsonify(version=VERSION, avisar=avisar(), gpu=d.type == "cuda", nombre=nombre, canciones=sorted(c, key=lambda x: -x["fecha"]))
+    return jsonify(**preferencias(), version=VERSION, gpu=d.type == "cuda", nombre=nombre, mensaje=mensaje(),
+                   edicion="nvidia" if motor.torch.version.cuda else "cpu", tarjeta=ligero.hay_nvidia(), cambiable=LANZADOR.exists(),
+                   canciones=sorted(c, key=lambda x: -x["fecha"]))
 
 
 def trabajar(i, instrumentos):
@@ -359,6 +409,7 @@ def principal():
     global ventana
     if sys.platform == "win32" and ya_abierta():
         return
+    motor.preferido = preferencias()["separar"]
     corregir_coros()
     limpiar()
     threading.Thread(target=compactar, daemon=True).start()

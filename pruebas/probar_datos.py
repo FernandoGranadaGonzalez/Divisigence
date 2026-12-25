@@ -277,3 +277,36 @@ assert web.get("/api/novedad", headers=H).json == dict(nueva=None, error=True)
 app.PREFERENCIAS.write_text("[]")
 assert web.get("/api/estado", headers=H).json["avisar"] is False
 print("Aviso de versión nueva: bien")
+
+# ---------- con qué se separa ----------
+web.post("/api/preferencias", json=dict(avisar=True), headers=H)
+web.post("/api/preferencias", json=dict(separar="cpu"), headers=H)
+e = web.get("/api/estado", headers=H).json
+assert e["separar"] == "cpu" and e["avisar"] is True and e["gpu"] is False and motor.dispositivo()[0].type == "cpu"
+web.post("/api/preferencias", json=dict(separar="tostadora"), headers=H)
+assert app.preferencias()["separar"] == "auto" and motor.preferido == "auto"
+
+hay_cuda, torch.cuda.is_available = torch.cuda.is_available, lambda: False
+motor.preferido = "nvidia"
+try:
+    motor.separar(None, tmp.name, None, {}, lambda *a: None)
+    raise AssertionError("debía avisar")
+except motor.ErrorApp:
+    pass  # pidió la tarjeta y no la hay: no debe tardar una hora sin avisar
+motor.preferido, torch.cuda.is_available = "auto", hay_cuda
+
+datos, abiertos, cerrada = Path(tmp.name), [], threading.Event()
+pedir = lambda x: web.post("/api/edicion", json=dict(edicion=x), headers=H).status_code  # noqa: E731
+app.cerrar, app.subprocess = cerrada.set, type("S", (), dict(Popen=abiertos.append))
+(datos / "instalado-2.txt").write_text("ok")
+assert pedir("cpu") == 400  # sin lanzador no se puede
+app.LANZADOR = Path(__file__)
+assert pedir("otra") == 400
+with app.turno:
+    assert pedir("cpu") == 409
+assert (datos / "instalado-2.txt").exists() and not abiertos
+assert pedir("cpu") == 200 and cerrada.wait(5) and len(abiertos) == 1
+assert (datos / "edicion.txt").read_text() == "cpu" and (datos / "cambiando.txt").exists() and not (datos / "instalado-2.txt").exists()
+(datos / "mensaje.txt").write_text("Hola", "utf-8")
+assert [web.get("/api/estado", headers=H).json["mensaje"] for _ in "12"] == ["Hola", ""]
+print("NVIDIA o procesador: bien")

@@ -8,6 +8,8 @@
 
 #define TITULO L"Divisigence"
 #define MARCA L"instalado-2.txt" /* igual que en preparar.py */
+#define LIGERO L"ligero-1.txt"   /* ídem: falta al actualizar desde la 2.3.0 o anterior */
+#define CLASE L"DivisigencePreparar" /* la misma que en instalador.nsi */
 #define N 2048
 
 static wchar_t aqui[N], datos[N], python[N], registro[N], avance[N];
@@ -128,7 +130,7 @@ static void ventana_preparacion(HINSTANCE inst) {
     k.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     k.hCursor = LoadCursorW(NULL, IDC_ARROW);
     k.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-    k.lpszClassName = L"DivisigencePreparar";
+    k.lpszClassName = CLASE;
     RegisterClassW(&k);
     ventana = CreateWindowW(k.lpszClassName, TITULO, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                             (GetSystemMetrics(SM_CXSCREEN) - an) / 2, (GetSystemMetrics(SM_CYSCREEN) - al) / 2, an, al,
@@ -138,7 +140,7 @@ static void ventana_preparacion(HINSTANCE inst) {
 #define P(x) MulDiv(x, e, 96)
     texto = CreateWindowW(L"STATIC", L"Preparando Python", WS_CHILD | WS_VISIBLE, P(24), P(20), P(460), P(44), ventana, NULL, inst, NULL);
     barra = CreateWindowW(PROGRESS_CLASSW, NULL, WS_CHILD | WS_VISIBLE | PBS_MARQUEE, P(24), P(68), P(456), P(18), ventana, NULL, inst, NULL);
-    HWND nota = CreateWindowW(L"STATIC", L"Solo ocurre la primera vez. Son varios GB, así que puede tardar bastante. "
+    HWND nota = CreateWindowW(L"STATIC", L"Solo ocurre tras instalar o al cambiar de versión. Si hay que descargar, puede tardar bastante. "
                               L"Puedes minimizar esta ventana.", WS_CHILD | WS_VISIBLE, P(24), P(102), P(460), P(48), ventana, NULL, inst, NULL);
     SendMessageW(texto, WM_SETFONT, (WPARAM)fu, 1);
     SendMessageW(nota, WM_SETFONT, (WPARAM)fu, 1);
@@ -155,9 +157,15 @@ static void ventana_preparacion(HINSTANCE inst) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE p, PWSTR args, int ver) {
     (void)p; (void)args; (void)ver;
-    wchar_t r[N * 2], orden[N * 3];
+    wchar_t r[N * 2], l[N * 2], orden[N * 3];
+    HWND otra = FindWindowW(CLASE, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = {0};
 
+    if (otra) { /* ya se está preparando: dos a la vez se estorbarían */
+        ShowWindow(otra, SW_RESTORE);
+        SetForegroundWindow(otra);
+        return 0;
+    }
     GetModuleFileNameW(NULL, aqui, N);
     *wcsrchr(aqui, L'\\') = 0;
     if (!GetEnvironmentVariableW(L"SG_DATOS", datos, N)) {
@@ -180,7 +188,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE p, PWSTR args, int ver) {
     SetInformationJobObject(grupo, JobObjectExtendedLimitInformation, &lim, sizeof lim);
 
     swprintf(r, N * 2, L"%ls\\" MARCA, datos);
-    if (!existe(r) || !existe(python)) ventana_preparacion(inst);
+    swprintf(l, N * 2, L"%ls\\" LIGERO, datos);
+    if (!existe(r) || !existe(python) || !existe(l)) ventana_preparacion(inst);
     if (!existe(r)) return 1;
 
     swprintf(orden, N * 3, L"\"%ls\\env\\Scripts\\pythonw.exe\" \"%ls\\app\\app.py\"", datos, aqui);

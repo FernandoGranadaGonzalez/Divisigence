@@ -13,7 +13,7 @@ SetCompressor /SOLID lzma
 !define MUI_UNICON "..\app\icono.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${NOMBRE}.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir ${NOMBRE}"
-!define MUI_FINISHPAGE_TEXT "La primera vez que la abras descargará varios GB (PyTorch y los modelos)."
+!define MUI_FINISHPAGE_TEXT "La primera vez que la abras descargará PyTorch (entre 0,2 y 3 GB, según tu tarjeta gráfica) y los modelos."
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -63,7 +63,9 @@ Section "Uninstall"
   RMDir /r "$0\python"
   RMDir /r "$0\uv"
   RMDir /r "$0\cache"
+  RMDir /r "$0\apartado"
   Delete "$0\*.txt"
+  Delete "$0\preferencias.*"
   IfFileExists "$0\modelos\*.*" 0 sin_modelos
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "¿Borrar también los modelos descargados? Ocupan entre 1 y 2 GB. Si piensas volver a instalar la aplicación, responde No y no tendrás que descargarlos otra vez." /SD IDNO IDNO sin_modelos
   RMDir /r "$0\modelos"

@@ -63,7 +63,9 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
   <div class="aviso" id="hay-nueva" role="status" hidden><span></span> <button id="ver-nueva">Ir a la descarga</button></div>
   <label id="soltar"><input type="file" id="archivo" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg"><strong>Suelta aquí una canción</strong>o haz clic para elegirla. MP3, WAV, FLAC o M4A.</label>
   <div id="recientes" hidden><h2>Canciones ya separadas</h2><ul></ul></div>
-  <p class="nota" style="margin-top:2rem"><span id="version"></span><br><label><input type="checkbox" id="avisar"> Avisarme al abrir si hay una versión nueva</label> <span id="novedad" role="status"></span></p>
+  <div class="nota" style="margin-top:2rem"><label>Separar con <select id="separar"><option value="auto">Automático (recomendado)</option><option value="nvidia">Tarjeta NVIDIA</option><option value="cpu">Procesador</option></select></label> <span id="separarnota"></span> <button id="aligerar" hidden>Liberar espacio</button>
+    <div class="aviso" id="cambio" role="alertdialog" aria-labelledby="cambiotxt" style="margin:.6rem 0 0" hidden><p id="cambiotxt" style="margin:0 0 .5rem"></p><button id="cambiosi" class="principal">Descargar y reiniciar</button> <button id="cambiono">Ahora no</button></div></div>
+  <p class="nota"><span id="version"></span><br><label><input type="checkbox" id="avisar"> Avisarme al abrir si hay una versión nueva</label> <span id="novedad" role="status"></span></p>
 </div>
 <div id="v-form" hidden><form id="form">
   <h2>¿Qué suena en la canción?</h2>
@@ -71,6 +73,7 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
   <fieldset><legend>Voces</legend><div id="f-voz"></div></fieldset>
   <fieldset><legend>Base</legend><div id="f-base"></div></fieldset>
   <fieldset><legend>Otros instrumentos</legend><div id="f-otros"></div><p class="nota">Estos salen todos juntos en una sola pista: el programa no puede separarlos entre sí.</p></fieldset>
+  <p class="aviso" id="lento" hidden>Se va a usar el procesador: una canción entera puede tardar más de una hora. Puedes cancelar cuando quieras.</p>
   <button class="principal" id="f-ok"></button> <button type="button" id="f-no">Cancelar</button>
 </form></div>
 <div id="v-progreso" hidden><div id="progreso"><strong id="fase" aria-live="polite"></strong><progress id="pbar" max="1"></progress><div id="detalle" class="nota"></div><button id="cancelar" style="margin-top:1rem" hidden>Cancelar</button></div></div>
@@ -209,8 +212,10 @@ function aviso(t){$('#aviso').hidden=!t;$('#aviso').textContent=t||''}
 async function inicio(){
   parar();gen++;buf={};pic={};id=null;vista('inicio');$('#titulo').textContent='Divisigence';
   const e=await(await pide('/api/estado')).json();
-  $('#version').textContent='Divisigence '+e.version;$('#avisar').checked=e.avisar;if(e.avisar&&!mirado)mirar();$('#equipo').textContent=e.gpu?'Usando '+e.nombre:'Sin tarjeta gráfica';
-  if(!e.gpu)aviso('No se detecta una tarjeta NVIDIA utilizable. Funcionará con el procesador, pero mucho más despacio. Prueba a actualizar el controlador de NVIDIA.');
+  $('#version').textContent='Divisigence '+e.version;$('#avisar').checked=e.avisar;if(e.avisar&&!mirado)mirar();$('#equipo').textContent=e.gpu?'Usando '+e.nombre:'Usando el procesador';
+  $('#lento').hidden=e.gpu;pintarMotor(e);
+  if(e.mensaje)aviso(e.mensaje);
+  else if(!e.gpu&&e.tarjeta&&e.edicion==='nvidia'&&e.separar!=='cpu')aviso('Hay una tarjeta NVIDIA, pero no se puede usar. Prueba a actualizar su controlador. '+(e.separar==='nvidia'?'Hasta entonces no se podrá separar, salvo que elijas «Automático» o «Procesador» más abajo.':'Mientras tanto se usará el procesador, mucho más despacio.'));
   $('#recientes ul').replaceChildren(...e.canciones.map(c=>{
     const li=el('li','',{className:'cancion'}),b=el('button',c.titulo,{onclick:()=>{aviso('');abrir(c.id)}}),x=el('button','Borrar');
     x.setAttribute('aria-label','Borrar '+c.titulo);x.onblur=()=>x.textContent='Borrar';
@@ -231,6 +236,27 @@ async function mirar(contar){
 }
 $('#avisar').onchange=async e=>{const si=e.target.checked;$('#novedad').textContent='';if(!si)$('#hay-nueva').hidden=true;await enviaJSON('/api/preferencias',{avisar:si}).catch(()=>{});if(si)mirar(true)};
 $('#ver-nueva').onclick=()=>envia('/api/descarga').catch(()=>{});
+
+/* Con qué se separa. Cambiar de versión de PyTorch exige cerrar la aplicación: siempre se pregunta antes */
+let equipo;
+function pintarMotor(e){
+  equipo=e;$('#separar').value=e.separar;$('#cambio').hidden=true;
+  $('#separarnota').textContent=e.gpu?'':e.edicion==='cpu'&&e.tarjeta?'Hay una tarjeta NVIDIA sin usar.':!e.tarjeta?'No se detecta ninguna tarjeta NVIDIA.':'Es mucho más lento.';
+  const b=$('#aligerar'),pasar=e.edicion==='cpu'&&e.tarjeta;b.hidden=!e.cambiable||!(pasar||e.edicion==='nvidia'&&(e.separar==='cpu'||!e.tarjeta));
+  b.textContent=pasar?'Usar la tarjeta':'Liberar unos 2,3 GB';b.onclick=()=>proponer(pasar?'nvidia':'cpu');
+}
+function proponer(a){
+  $('#cambiotxt').textContent=(a==='nvidia'?'Para usar la tarjeta NVIDIA hay que descargar unos 3 GB. Durante el cambio hacen falta unos 12 GB libres.':'Se cambiará PyTorch por su versión para procesador: descarga 0,2 GB y ocupa unos 2,3 GB menos. Para volver a usar una tarjeta NVIDIA habrá que descargar unos 3 GB.')+' La aplicación se cerrará y volverá a abrirse sola. Tus canciones y los modelos no se tocan.';
+  $('#cambio').hidden=false;$('#cambiosi').disabled=false;$('#cambiosi').focus();
+  $('#cambiosi').onclick=async()=>{$('#cambiosi').disabled=true;
+    try{const r=await enviaJSON('/api/edicion',{edicion:a});if(r.status===409)throw Error('Espera a que termine la tarea en marcha y vuelve a intentarlo.');if(!r.ok)throw Error('No se pudo empezar el cambio.');
+      $('#cambiotxt').textContent='Cerrando la aplicación para hacer el cambio';$('#cambiono').hidden=true}
+    catch(x){aviso(x.message);$('#cambio').hidden=true}};
+}
+$('#cambiono').onclick=()=>pintarMotor(equipo);
+$('#separar').onchange=async e=>{const v=e.target.value;aviso('');
+  if(v==='nvidia'&&equipo.edicion==='cpu'){e.target.value=equipo.separar;if(!equipo.tarjeta)return aviso('En este equipo no se detecta ninguna tarjeta NVIDIA.');if(!equipo.cambiable)return aviso('Esta copia de desarrollo no puede cambiar de versión.');return proponer('nvidia')}
+  await fallo(async()=>{await enviaJSON('/api/preferencias',{separar:v});await inicio()})};
 
 function renombrar(li,c){
   const antes=[...li.childNodes],f=el('form'),i=el('input','',{value:c.titulo,maxLength:120,required:true}),no=el('button','Cancelar',{type:'button'});
