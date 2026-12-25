@@ -9,6 +9,8 @@ Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu m
 - Al cargar una canción pregunta qué instrumentos suenan y muestra solo esos.
 - Separa voz, coros, batería, bajo, piano y hasta tres guitarras. El resto (sintetizador, cuerdas, vientos…) sale en una sola pista.
 - Divide la canción en partes y, en cada una, quita lo que vas a tocar tú.
+- Permite practicar más despacio o más rápido (del 50 al 120 %) sin cambiar el tono, y subir o bajar la tonalidad hasta seis semitonos.
+- Puede dar una cuenta atrás de cuatro golpes, al tempo de la canción, antes de empezar.
 - Guarda el resultado en MP3 o WAV, y también cada pista por separado.
 - Conserva las canciones separadas, comprimidas sin pérdida audible, y permite cambiarles el nombre.
 
@@ -24,6 +26,9 @@ Descarga el instalador de la sección **Releases** y ábrelo. La primera vez que
 
 - La separación entre solista y rítmica no es perfecta, sobre todo con mucha distorsión. Se puede corregir a mano en cada parte.
 - Con tres guitarras, las dos rítmicas solo se distinguen si cada una suena hacia un lado.
+
+- Al cambiar mucho la velocidad o la tonalidad, el sonido pierde naturalidad.
+- El tempo se calcula a partir de la batería. A veces sale el doble o la mitad: se puede corregir a mano.
 
 ## Modelos
 

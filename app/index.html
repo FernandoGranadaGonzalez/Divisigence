@@ -49,6 +49,7 @@ section.p{background:var(--panel);padding:1.2rem}
 .cancion{display:flex;border-bottom:1.5px solid var(--linea)}.cancion button{border:0;border-radius:0;background:none}.cancion button:first-child{flex:1;text-align:left;padding:.7rem .2rem;overflow-wrap:anywhere}.cancion button:hover{background:var(--panel)}
 .cancion form{display:flex;flex:1;gap:.5rem;padding:.35rem .2rem}.cancion input{flex:1;min-width:0;padding:.35rem .5rem;border:1.5px solid var(--tinta);border-radius:4px;background:#fff}.cancion form button,.cancion form button:first-child{flex:none;padding:.35rem .8rem;border:1.5px solid var(--tinta);border-radius:4px}
 select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;background:#fff;max-width:100%}
+#bpm{width:4.6rem;padding:.4rem;border:1.5px solid var(--tinta);border-radius:4px;background:#fff}
 .fila{display:grid;grid-template-columns:minmax(4.6rem,9rem) 1fr auto auto auto;gap:.55rem;align-items:center;padding:.38rem 0;border-bottom:1px solid var(--linea)}
 .fila button{padding:.2rem .5rem;font-size:.9rem}.fila button[aria-pressed=true]{background:var(--tinta);color:#fff}
 .fila input{width:100%;min-width:40px;accent-color:var(--tinta)}
@@ -78,8 +79,13 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
     <label><input type="checkbox" id="bucle"> Repetir esta parte</label>
     <button id="dividir" style="margin-left:auto">Dividir aquí</button><button id="unir">Unir con la anterior</button>
   </div>
+  <div class="barra">
+    <label>Velocidad <select id="vel"></select></label><label>Tonalidad <select id="tono"></select></label>
+    <label style="margin-left:.6rem"><input type="checkbox" id="cuenta"> Cuenta atrás de cuatro golpes</label>
+    <label>a <input type="number" id="bpm" min="40" max="240" step="1"> pulsos por minuto</label>
+  </div>
   <div id="linea"><canvas id="lienzo" aria-label="Instrumentos a lo largo de la canción"></canvas><div id="cabezal"></div></div>
-  <p class="nota">Color lleno: suena en tu backing track. Color claro: no suena, porque lo tocas tú o lo has quitado. Espacio para tocar o parar, D para dividir.</p>
+  <p class="nota">Color lleno: suena en tu backing track. Color claro: no suena, porque lo tocas tú o lo has quitado. Espacio para tocar o parar, D para dividir. La velocidad y la tonalidad se aplican también a lo que exportas; la batería no cambia de tono.</p>
   <div class="rejilla">
     <section class="p"><h2 id="parte"></h2>
       <div>Tú tocas</div><div class="opciones" id="toca"></div>
@@ -96,10 +102,99 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
   </section>
 </div>
 </main>
+<script type="text/plain" id="estirador">
+/* Cambia el tono sin cambiar la duración. Junto con playbackRate permite tocar más despacio en el mismo tono.
+   Estira el sonido q veces con un vocoder de fase y lo vuelve a leer q veces más rápido. */
+class Fourier{
+  constructor(N){this.N=N;this.c=new Float64Array(N);this.s=new Float64Array(N);this.r=new Uint32Array(N); // giros de cada etapa, seguidos
+    for(let m=1;m<N;m*=2)for(let j=0;j<m;j++){this.c[m+j]=Math.cos(Math.PI*j/m);this.s[m+j]=-Math.sin(Math.PI*j/m)}
+    for(let i=1,b=Math.log2(N);i<N;i++)this.r[i]=this.r[i>>1]>>1|(i&1)<<b-1}
+  hacer(x,y){const{N,c,s,r}=this;
+    for(let i=0;i<N;i++){const j=r[i];if(j>i){let t=x[i];x[i]=x[j];x[j]=t;t=y[i];y[i]=y[j];y[j]=t}}
+    for(let a=0;a<N;a+=4){ // las dos primeras etapas, juntas
+      const p=x[a]+x[a+1],q=x[a]-x[a+1],t=x[a+2]+x[a+3],u=x[a+2]-x[a+3],P=y[a]+y[a+1],Q=y[a]-y[a+1],T=y[a+2]+y[a+3],U=y[a+2]-y[a+3];
+      x[a]=p+t;y[a]=P+T;x[a+2]=p-t;y[a+2]=P-T;x[a+1]=q+U;y[a+1]=Q-u;x[a+3]=q-U;y[a+3]=Q+u}
+    for(let m=4;m<N;m*=4)for(let i=0;i<N;i+=4*m)for(let j=0,a=i;j<m;j++,a++){ // las demás, de dos en dos
+      const b=a+m,d=b+m,e=d+m,C=c[m+j],S=s[m+j],D=c[2*m+j],V=s[2*m+j];
+      let p=x[b]*C-y[b]*S,q=x[b]*S+y[b]*C;const r0=x[a]+p,i0=y[a]+q,r1=x[a]-p,i1=y[a]-q;
+      p=x[e]*C-y[e]*S;q=x[e]*S+y[e]*C;let r2=x[d]+p,i2=y[d]+q,r3=x[d]-p,i3=y[d]-q;
+      p=r2*D-i2*V;i2=r2*V+i2*D;r2=p;p=r3*V+i3*D;i3=i3*V-r3*D;r3=p;
+      x[a]=r0+r2;y[a]=i0+i2;x[d]=r0-r2;y[d]=i0-i2;x[b]=r1+r3;y[b]=i1+i3;x[e]=r1-r3;y[e]=i1-i3}}
+}
+const RET=8192,MASC=32767,CEROS=16,FASES=1024; // RET: retraso total en muestras, igual que RETRASO más abajo
+class Via{
+  constructor(N,solape,q,v,golpes){
+    Object.assign(this,{N,q,golpes,H:N/solape,norma:1/(N*solape*3/8),w:0,n:0,S:-2*N,a:-2*N/q,F:new Fourier(N)});
+    this.ent=[0,1].map(()=>new Float32Array(MASC+1));this.sal=[0,1].map(()=>new Float32Array(MASC+1));
+    this.vent=Float64Array.from({length:N},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/N));
+    const M=N/2+1,f=()=>new Float64Array(M);this.X=[f(),f(),f(),f()];this.P=[f(),f(),f(),f()];this.Y=[f(),f(),f(),f()];this.e=f();
+    this.re=new Float64Array(N);this.im=new Float64Array(N);
+    // playbackRate interpola en línea recta y apaga los agudos: aquí se compensa
+    this.eq=Float64Array.from({length:M},(_,k)=>{const x=Math.PI*k/N/v;return v===1||!k?1:x>Math.PI/2?0:Math.min(2.5,(x/Math.sin(x))**2)});
+    const r=this.radio=Math.ceil(CEROS*Math.max(1,q)),c=.97*Math.min(1,1/q);this.sinc=new Float32Array(2*r*FASES); // un filtro por cada fase
+    for(let f=0,i=0;f<FASES;f++)for(let j=1-r;j<=r;j++,i++){const t=Math.abs(j-(f+.5)/FASES),x=Math.PI*t*c;this.sinc[i]=t>=r?0:c*(x?Math.sin(x)/x:1)*(.5+.5*Math.cos(Math.PI*t/r))}
+    this.on=[];this.med=0;this.ult=-1e9;this.x1=0;this.eb=0;
+  }
+  meter(L,R){const n=L.length;for(let i=0;i<n;i++){const p=this.w+i&MASC;this.ent[0][p]=L[i];this.ent[1][p]=R[i]}
+    if(this.golpes)for(let i=0;i<n;i++){const x=L[i]+R[i],d=x-this.x1;this.x1=x;this.eb+=d*d;
+      if((this.w+i&63)===63){const e=this.eb,t=this.w+i-63;this.eb=0;if(e>6*this.med+1e-3&&t-this.ult>1500){this.on.push(t);this.ult=t}this.med+=(e-this.med)*(e>this.med?.3:.06)}}
+    this.w+=n}
+  espectro(c,D){const{N,ent,vent,re,im}=this,M=N/2;let p=c-M;
+    for(let i=0;i<N;i++,p++){re[i]=ent[0][p&MASC]*vent[i];im[i]=ent[1][p&MASC]*vent[i]}
+    this.F.hacer(re,im);
+    for(let k=0;k<=M;k++){const j=N-k&N-1;D[0][k]=(re[k]+re[j])/2;D[1][k]=(im[k]-im[j])/2;D[2][k]=(im[k]+im[j])/2;D[3][k]=(re[j]-re[k])/2}}
+  trama(){
+    const{N,H,X,P,Y,e,re,im,vent,sal,eq}=this,M=N/2,c=Math.round(this.a);
+    this.espectro(c,X);this.espectro(c-H,P);
+    for(let k=0;k<=M;k++)e[k]=X[0][k]**2+X[1][k]**2+X[2][k]**2+X[3][k]**2;
+    // cada pico arrastra a sus vecinos y los dos lados giran igual: conserva el ataque y el estéreo
+    let ini=0;
+    const girar=fin=>{let a=0,b=0,z=0;
+      for(let k=ini;k<fin;k++)for(let h=0;h<4;h+=2){const yr=Y[h][k],yi=Y[h+1][k],pr=P[h][k],pi=P[h+1][k];a+=yr*pr+yi*pi;b+=yi*pr-yr*pi;z+=pr*pr+pi*pi}
+      const m=Math.sqrt(a*a+b*b);if(m>1e-3*z&&m>1e-12){a/=m;b/=m}else{a=1;b=0}
+      for(let k=ini;k<fin;k++)for(let h=0;h<4;h+=2){const x=X[h][k],y=X[h+1][k];Y[h][k]=x*a-y*b;Y[h+1][k]=x*b+y*a}
+      ini=fin};
+    let pico=-1;
+    for(let k=2;k<M-1;k++)if(e[k]>e[k-1]&&e[k]>=e[k+1]&&e[k]>e[k-2]&&e[k]>=e[k+2]){
+      if(pico>=0){let m=pico;for(let j=pico+1;j<=k;j++)if(e[j]<e[m])m=j;girar(m)}pico=k}
+    girar(M+1);
+    for(let k=0;k<=M;k++){const g=eq[k],a=Y[0][k]*g,b=Y[1][k]*g,c=Y[2][k]*g,d=Y[3][k]*g,j=N-k&N-1;
+      // inversa = directa con las partes real e imaginaria cambiadas
+      if(j===k||k===M){im[k]=a;re[k]=c}else{im[k]=a-d;re[k]=b+c;im[j]=a+d;re[j]=c-b}} // los extremos son reales
+    this.F.hacer(re,im);
+    const g=this.norma;let p=this.S-M;
+    for(let i=0;i<N;i++,p++){const j=p&MASC,x=im[i]*vent[i]*g,y=re[i]*vent[i]*g;if(i<N-H){sal[0][j]+=x;sal[1][j]+=y}else{sal[0][j]=x;sal[1][j]=y}}
+    this.S+=H;this.avanzar();
+  }
+  avanzar(){const{N,H,q,on}=this,h=H/q;
+    if(!this.golpes){this.a=this.S/q;return}
+    // batería: mientras la ventana contiene un golpe avanza a velocidad normal, para no emborronarlo, y luego recupera
+    const meta=this.S/q-N/2*(1-1/q),falta=meta-this.a;
+    while(on.length&&on[0]<this.a-N/2)on.shift();
+    if(on.length&&on[0]<this.a+N/2+H&&Math.abs(falta)<1024)this.a+=H;
+    else this.a+=Math.max(h*.4,Math.min(h*2,falta));
+  }
+  sacar(L,R){const{q,sinc}=this,[A,B]=this.sal,T=2*this.radio;
+    for(let i=0;i<L.length;i++,this.n++){
+      const x=(this.n-RET)*q,b=Math.floor(x);while(b+this.radio+1>=this.S-this.N/2)this.trama();
+      let l=0,r=0,p=b+1-this.radio,k=((x-b)*FASES|0)*T;for(const z=k+T;k<z;k++,p++){const s=sinc[k],j=p&MASC;l+=A[j]*s;r+=B[j]*s}
+      L[i]+=l;R[i]+=r}}
+}
+class Retardo{constructor(){this.e=[0,1].map(()=>new Float32Array(MASC+1));this.w=0}
+  meter(L,R){this.d=L.length;for(let i=0;i<L.length;i++){this.e[0][this.w+i&MASC]=L[i];this.e[1][this.w+i&MASC]=R[i]}this.w+=L.length}
+  sacar(L,R){for(let i=0,p=this.w-this.d-RET;i<L.length;i++,p++){L[i]+=this.e[0][p&MASC];R[i]+=this.e[1][p&MASC]}}}
+registerProcessor('tono',class extends AudioWorkletProcessor{
+  constructor(o){super();const{v,semitonos}=o.processorOptions,t=2**(semitonos/12)/v;
+    const via=(N,s,q,g)=>Math.abs(q-1)<1e-6?new Retardo():new Via(N,s,q,v,g);
+    this.vias=[via(4096,4,t,false),via(1024,4,1/v,true)];this.nada=new Float32Array(128);this.vivo=true; // la batería no cambia de tono
+    this.port.onmessage=()=>this.vivo=false}
+  process(ent,[s]){const n=this.nada;this.vias.forEach((x,i)=>{const e=ent[i];x.meter(e[0]||n,e[1]||e[0]||n);x.sacar(s[0],s[1])});return this.vivo}
+});
+</script>
 <script>
 const $=s=>document.querySelector(s), SR=44100, ESCALA=4, CLAVE='__CLAVE__';
 const OTROS=['Sintetizador','Teclados','Órgano','Cuerdas','Violín','Trompeta y metales','Saxofón','Flauta','Armónica','Acordeón','Efectos'];
-let ctx,id,info,canales=[],fijos={},buf={},pic={},partes=[],mez={},dur=0,sel=0,sonando=false,pos=0,t0=0,fuentes=[],nodos=null,gen=0,pendiente=null;
+let ctx,id,info,canales=[],fijos={},buf={},pic={},partes=[],mez={},dur=0,sel=0,sonando=false,pos=0,tramo=null,sig=null,vel=1,tono=0,cuenta=false,bpm=0,suyo=false,pulsos=null,gen=0,pendiente=null;
 
 const pide=(u,o={})=>fetch(u,{...o,headers:{'X-Clave':CLAVE,...o.headers}});
 const envia=(u,b)=>pide(u,{method:'POST',body:b});
@@ -221,7 +316,7 @@ async function pista(n){
 }
 function nivel(cmp){const ks=Object.keys(cmp),n=buf[ks[0]].length;let a=0,q=0;for(let h=0;h<2;h++){const d=ks.map(k=>buf[k].getChannelData(h));for(let i=0;i<n;i+=11){let x=0;for(let k=0;k<ks.length;k++)x+=d[k][i]*cmp[ks[k]];a+=x*x;q++}}return Math.sqrt(a/q)}
 async function abrir(i){
-  parar();gen++;const g=gen;id=i;buf={};pic={};ctx??=new AudioContext({sampleRate:SR});
+  parar();gen++;const g=gen;id=i;buf={};pic={};ctx??=new AudioContext({sampleRate:SR,latencyHint:.05});
   vista('progreso');$('#fase').textContent='Abriendo las pistas';$('#detalle').textContent='';$('#pbar').removeAttribute('value');
   try{
     info={...await(await pide('/api/cancion/'+i)).json(),id:i};$('#titulo').textContent=info.titulo;hacerCanales();
@@ -236,6 +331,10 @@ async function abrir(i){
     }
     for(const p of partes)p.toca=p.toca.filter(k=>canales.some(c=>c.id===k));
     mez=Object.fromEntries(canales.map(c=>[c.id,{vol:1,mudo:false,...a.mez?.[c.id],solo:false}]));
+    pulsos=ataques(buf.drums);const auto=tempoDe(pulsos);suyo=a.bpm>=40&&a.bpm<=240;bpm=suyo?a.bpm:auto||120;if(!auto)pulsos=null;
+    vel=VELS.includes(a.vel)?a.vel:1;tono=TONOS.includes(a.tono)?a.tono:0;cuenta=!!a.cuenta;
+    if(cambiado())await modulo(ctx);if(g!==gen)return;
+    $('#vel').value=vel;$('#tono').value=tono;$('#cuenta').checked=cuenta;$('#bpm').value=bpm;
     const usar=new Set(necesarias());for(const k in buf)if(!usar.has(k))delete buf[k];
     dur=Object.values(buf)[0].duration;pos=0;sel=0;
     aviso((info.notas||[]).join(' '));
@@ -245,7 +344,7 @@ async function abrir(i){
   }catch(e){if(g!==gen)return;await inicio();aviso('No se pudo abrir la canción: '+e.message)}
 }
 const fin=i=>partes[i+1]?.ini??dur;
-let tg;function guardar(){clearTimeout(tg);const n=id,b={partes,mez};info.ajustes=b;const t=JSON.parse(JSON.stringify(b));tg=setTimeout(()=>enviaJSON(`/api/cancion/${n}/ajustes`,t),400)}
+let tg;function guardar(){clearTimeout(tg);const n=id,b={partes,mez,vel,tono,cuenta,...suyo&&{bpm}};info.ajustes=b;const t=JSON.parse(JSON.stringify(b));tg=setTimeout(()=>enviaJSON(`/api/cancion/${n}/ajustes`,t),400)}
 
 /* ---------- mezcla y reproducción ---------- */
 function ganancias(p,exportar){
@@ -260,25 +359,52 @@ function programar(nod,desde,cuando,exportar,suave){
   for(const k in nod){const p=nod[k].gain;p.cancelScheduledValues(cuando);
     if(suave)p.setTargetAtTime(G[a][k],cuando,.012);else p.setValueAtTime(G[a][k],cuando);
     let v=G[a][k];
-    for(let i=a+1;i<partes.length;i++){const w=G[i][k],t=cuando+partes[i].ini-desde;
+    for(let i=a+1;i<partes.length;i++){const w=G[i][k],t=cuando+(partes[i].ini-desde)/vel;
       if(w!==v){const t1=Math.max(cuando+.001,t-.012);p.setValueAtTime(v,t1);p.linearRampToValueAtTime(w,Math.max(t1+.001,t+.012))}v=w}
   }
 }
-function montar(c,desde,cuando,exportar){
-  const nod={},fs=[];
-  for(const k in buf){const s=c.createBufferSource(),g=c.createGain();s.buffer=buf[k];s.connect(g).connect(c.destination);s.start(cuando,desde);nod[k]=g;fs.push(s)}
-  programar(nod,desde,cuando,exportar,false);return[nod,fs];
+/* Velocidad y tonalidad: las pistas suenan más lentas o rápidas y, ya mezcladas, el nodo «tono» corrige la altura.
+   Al trabajar sobre la mezcla, los canales que son una resta de pistas siguen siendo exactos. */
+const RETRASO=8192/SR,VELS=Array.from({length:15},(_,i)=>(50+i*5)/100),TONOS=Array.from({length:13},(_,i)=>i-6);
+const cambiado=()=>vel!==1||tono!==0,retraso=()=>cambiado()?RETRASO:0;
+const modulo=c=>c.listo??=c.audioWorklet.addModule(URL.createObjectURL(new Blob([$('#estirador').textContent],{type:'text/javascript'})));
+function montar(c,desde,cuando,exportar,salida=c.destination){
+  const nod={},fs=[],proc=cambiado()?new AudioWorkletNode(c,'tono',{numberOfInputs:2,outputChannelCount:[2],processorOptions:{v:vel,semitonos:tono}}):null;
+  proc?.connect(salida);
+  for(const k in buf){const s=c.createBufferSource(),g=c.createGain();s.buffer=buf[k];s.playbackRate.value=vel;s.connect(g).connect(proc||salida,0,proc&&k==='drums'?1:0);s.start(cuando,desde);nod[k]=g;fs.push(s)}
+  programar(nod,desde,cuando,exportar,false);return{nod,fs,proc};
 }
-const ahora=()=>sonando?Math.min(dur,Math.max(0,ctx.currentTime-t0)):pos;
-function tocar(){ctx.resume();if(pos>=dur-.05)pos=0;const c=ctx.currentTime+.05;[nodos,fuentes]=montar(ctx,pos,c,false);t0=c-pos;sonando=true;$('#play').textContent='Parar';requestAnimationFrame(cuadro)}
-function parar(){if(!sonando)return;pos=ahora();sonando=false;fuentes.forEach(f=>{f.stop();f.disconnect()});nodos=null;$('#play').textContent='Tocar'}
+// un tramo es una reproducción seguida: el segundo «pos» de la canción se oye en el instante «suena»
+function lanzar(pos,suena){const sal=ctx.createGain();sal.connect(ctx.destination);return{...montar(ctx,pos,suena-retraso(),false,sal),sal,pos,suena}}
+function cerrar(t){if(!t)return;t.fs.forEach(f=>{f.stop();f.disconnect()});t.proc?.port.postMessage(0);t.proc?.disconnect();t.sal.disconnect()}
+function ahora(){
+  if(!sonando)return pos;const t=ctx.currentTime;
+  if(sig&&t>=sig.suena){cerrar(tramo);tramo=sig;sig=null}
+  return Math.min(dur,tramo.pos+Math.max(0,t-tramo.suena)*vel);
+}
+function tocar(contando){
+  ctx.resume();if(pos>=dur-.05)pos=0;const c=ctx.currentTime+.05;
+  if(contando===true&&cuenta){ // cuatro golpes en los pulsos anteriores a donde empieza la música
+    const T=60/bpm,uno=(pulsos?primerPulso(pulsos,pos,T):pos)-4*T;tramo=lanzar(pos,c+(pos-uno)/vel);
+    for(let i=0;i<4;i++){const o=ctx.createOscillator(),g=ctx.createGain(),t=c+i*T/vel;o.frequency.value=i?1000:1500;g.gain.setValueAtTime(.4,t);g.gain.exponentialRampToValueAtTime(.001,t+.06);o.connect(g).connect(tramo.sal);o.start(t);o.stop(t+.07)}
+  }else tramo=lanzar(pos,c+retraso());
+  sonando=true;$('#play').textContent='Parar';requestAnimationFrame(cuadro)}
+function parar(){if(!sonando)return;pos=ahora();sonando=false;cerrar(tramo);cerrar(sig);tramo=sig=null;$('#play').textContent='Tocar'}
 function ir(t){const s=sonando;parar();pos=Math.max(0,Math.min(dur,t));if(s)tocar();cabezal()}
-function actualizar(){if(sonando)programar(nodos,ahora(),ctx.currentTime,false,true);guardar()}
+function actualizar(){
+  if(sonando){ahora();for(const t of[tramo,sig])if(t){const c=ctx.currentTime,ini=t.suena-retraso();if(c>ini)programar(t.nod,t.pos+(c-ini)*vel,c,false,true);else programar(t.nod,t.pos,ini,false,false)}}
+  guardar()}
+function repetir(t){ // prepara la vuelta siguiente antes de que acabe esta, para que no haya silencio entre las dos
+  const queda=(fin(sel)-t)/vel;if(sig||queda>retraso()+.12)return;
+  const c=ctx.currentTime+Math.max(queda,retraso()+.03);sig=lanzar(partes[sel].ini,c);
+  for(const[g,a,b]of[[tramo.sal.gain,1,0],[sig.sal.gain,0,1]]){g.setValueAtTime(a,ctx.currentTime);g.setValueAtTime(a,c-.004);g.linearRampToValueAtTime(b,c+.004)}
+}
+let vuelta=0;
 function cuadro(){if(!sonando)return;const t=ahora();
-  if($('#bucle').checked&&t>=fin(sel)-.02)ir(partes[sel].ini);
+  if($('#bucle').checked)repetir(t);
   else if(t>=dur-.02){parar();pos=0}
-  else if(!$('#bucle').checked){const i=enParte(t);if(i!==sel){sel=i;todo()}}
-  cabezal();requestAnimationFrame(cuadro)}
+  else{const i=enParte(t);if(i!==sel){sel=i;todo()}}
+  cabezal();cancelAnimationFrame(vuelta);vuelta=requestAnimationFrame(cuadro)}
 function enParte(t){let i=partes.length-1;while(i>0&&partes[i].ini>t)i--;return i}
 
 /* ---------- línea de tiempo ---------- */
@@ -325,6 +451,25 @@ function tiradores(){
     $('#linea').append(b)});
 }
 
+/* ---------- tempo ---------- */
+const PASO=.01; // la batería se resume en ataques cada 10 ms
+function ataques(b){
+  const h=Math.round(b.sampleRate*PASO),n=Math.floor(b.length/h),o=new Float32Array(n),L=b.getChannelData(0),R=b.getChannelData(1);let antes=0;
+  for(let i=0;i<n;i++){let e=0,x=0;for(let j=i*h;j<(i+1)*h;j+=2){const y=L[j]+R[j],d=y-x;if(j>i*h)e+=d*d+.02*y*y;x=y}e=Math.sqrt(e);o[i]=Math.max(0,e-antes);antes=e}
+  return o;
+}
+function tempoDe(o){ // 0 si no hay batería suficiente
+  const m=o.reduce((a,b)=>a+b,0)/o.length;if(!(m>1e-3))return 0;
+  const lim=Math.ceil(8/PASO)+2,ac=new Float64Array(lim);for(let l=0;l<lim;l++){let s=0;for(let i=l;i<o.length;i++)s+=(o[i]-m)*(o[i-l]-m);ac[l]=s/(o.length-l)}
+  let mejor=0,bpm=0;
+  for(let b=60;b<=190;b+=.1){let s=0;for(let k=1;k<=8;k++){const t=k*60/b/PASO,j=Math.floor(t);if(j+1<lim)s+=(ac[j]+(ac[j+1]-ac[j])*(t-j))/(k<5?1:2)}s*=Math.exp(-.5*(Math.log2(b/115)/.6)**2);if(s>mejor){mejor=s;bpm=b}}
+  return Math.round(bpm);
+}
+function primerPulso(o,t,T){ // el primer pulso a partir de t, según los ataques de alrededor
+  let mejor=0,r=t;for(let f=-.04;f<T-.04;f+=PASO/2){let s=0;for(let k=-8;k<=8;k++){const i=Math.round((t+f+k*T)/PASO);for(let d=-1;d<=1;d++)s+=(o[i+d]||0)*(d?.5:1)}if(s>mejor*1.001){mejor=s;r=t+f}}
+  return r;
+}
+
 /* ---------- controles ---------- */
 function panel(){
   const p=partes[sel];$('#parte').textContent=`Parte ${sel+1}, de ${mmss(p.ini)} a ${mmss(fin(sel))}`;
@@ -342,7 +487,7 @@ $('#metodo').onchange=async e=>{
 $('#orden').onchange=e=>{partes[sel].orden=e.target.value;todo();actualizar()};
 $('#dividir').onclick=()=>{const t=ahora(),i=enParte(t);if(t-partes[i].ini<.2||fin(i)-t<.2)return;partes.splice(i+1,0,{...partes[i],toca:[...partes[i].toca],ini:t});sel=i+1;todo();actualizar()};
 $('#unir').onclick=()=>{if(!sel)return;partes.splice(sel,1);sel--;todo();actualizar()};
-$('#play').onclick=()=>sonando?parar():tocar();$('#cero').onclick=()=>{ir(0);if(!sonando){sel=0;todo()}};
+$('#play').onclick=()=>sonando?parar():tocar(true);$('#cero').onclick=()=>{ir(0);if(!sonando){sel=0;todo()}};
 function pintarMezcla(){
   $('#mezcla').replaceChildren(...canales.map(c=>{
     const f=el('div','',{className:'fila'}),e=mez[c.id],n=el('span',c.n),v=el('input','',{type:'range',min:0,max:1.5,step:.01}),m=el('button','Quitar'),s=el('button','Escuchar'),d=el('button','Guardar');
@@ -352,9 +497,19 @@ function pintarMezcla(){
     m.onclick=()=>{e.mudo=!e.mudo;ver();pintar();actualizar()};s.onclick=()=>{e.solo=!e.solo;ver();actualizar()};
     d.onclick=()=>exportar('wav',c);return f}));
 }
+$('#vel').replaceChildren(...VELS.map(v=>new Option(v===1?'100 % (original)':Math.round(v*100)+' %',v)));
+$('#tono').replaceChildren(...TONOS.map(n=>new Option(n?`${n>0?'+':'−'}${Math.abs(n)} ${Math.abs(n)>1?'semitonos':'semitono'}`:'Original',n)));
+async function ritmo(){
+  const g=gen,quedan=()=>{$('#vel').value=vel;$('#tono').value=tono};
+  try{await modulo(ctx)}catch{quedan();return aviso('Este equipo no permite cambiar la velocidad ni la tonalidad.')}
+  if(g!==gen)return;const s=sonando;parar();vel=+$('#vel').value;tono=+$('#tono').value;if(s)tocar();guardar();
+}
+for(const i of['#vel','#tono'])$(i).onchange=()=>{if(raton)$(i).blur();ritmo()};
+$('#cuenta').onchange=e=>{cuenta=e.target.checked;guardar()};
+$('#bpm').onchange=e=>{const n=Math.round(+e.target.value);if(n>=40&&n<=240){bpm=n;suyo=true;guardar()}e.target.value=bpm};
 let raton=false; // un botón pulsado con el ratón conserva el foco, pero Espacio debe seguir tocando o parando
 addEventListener('pointerdown',()=>raton=true,true);addEventListener('keydown',e=>{if(e.key==='Tab')raton=false},true);
-document.onkeydown=e=>{const t=e.target;if($('#v-editor').hidden||e.ctrlKey||e.metaKey||e.altKey||t.tagName==='SELECT')return;
+document.onkeydown=e=>{const t=e.target;if($('#v-editor').hidden||e.ctrlKey||e.metaKey||e.altKey||t.tagName==='SELECT'||t.type==='number')return;
   if(e.code==='Space'&&(raton||t.tagName!=='BUTTON'&&t.type!=='checkbox')){e.preventDefault();if(!e.repeat)$('#play').click()}else if(e.key.toLowerCase()==='d')$('#dividir').click()};
 addEventListener('resize',()=>{if(!$('#v-editor').hidden)pintar()});
 
@@ -368,16 +523,18 @@ function wav(b){
   return new Blob([o],{type:'audio/wav'});
 }
 async function render(c){
-  const oc=new OfflineAudioContext(2,Object.values(buf)[0].length,SR);
-  if(!c){montar(oc,0,0,true);return oc.startRendering()}
+  const n=Math.ceil(Object.values(buf)[0].length/vel),d=Math.round(retraso()*SR),oc=new OfflineAudioContext(2,n+d,SR);
+  const listo=async()=>{const r=await oc.startRendering();return{length:n,getChannelData:h=>r.getChannelData(h).subarray(d)}}; // sin el retraso del cambio de tono
+  if(d)await modulo(oc);
+  if(!c){montar(oc,0,0,true);return listo()}
   const pg=partes,mg=mez,fg=fijos; // pista suelta: entera, sin quitar nada por partes
   try{fijos={};partes=pg.map(p=>({...p,toca:[]}));mez=Object.fromEntries(canales.map(k=>[k.id,{vol:k===c?1:0}]));montar(oc,0,0,true)}finally{partes=pg;mez=mg;fijos=fg}
-  return oc.startRendering();
+  return listo();
 }
 async function exportar(tipo,c){
-  const est=$('#expestado');est.textContent='Preparando el archivo';
+  const est=$('#expestado'),como=[vel!==1&&Math.round(vel*100)+' %',tono&&(tono>0?'+':'')+tono].filter(Boolean).join(', ');est.textContent='Preparando el archivo'+(como?'. Con otra velocidad o tonalidad puede tardar un minuto o más':'');
   try{
-    const r=await envia(`/api/guardar?tipo=${tipo}&nombre=${encodeURIComponent(`${info.titulo} - ${c?c.n:'backing track'}`)}`,wav(await render(c))),j=await r.json();
+    const r=await envia(`/api/guardar?tipo=${tipo}&nombre=${encodeURIComponent(`${info.titulo} - ${c?c.n:'backing track'}${como?` (${como})`:''}`)}`,wav(await render(c))),j=await r.json();
     if(j.error)throw Error(j.error);est.textContent=j.cancelado?'':'Guardado en '+j.ruta;
   }catch(e){est.textContent=e.message}
 }

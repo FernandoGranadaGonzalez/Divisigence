@@ -22,6 +22,8 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - `voz_ia` (voz principal) sale de la pista de voces. Los coros NO se guardan: son voces menos `voz_ia`. Hasta la 2.1.0 ese archivo se llamaba `coros` y salían intercambiados; `corregir_coros()` lo renombra al arrancar.
 - En `index.html` cada canal es una suma de pistas con signo (`hacerCanales`, `compGuit`). Regla que hay que mantener: con todo activado, la suma es la canción original.
 - Los instrumentos sin marcar van a `otros` o al canal «Resto», que se oculta si apenas suena.
+- Velocidad y tonalidad se aplican a la mezcla, no a cada pista: así las restas de pistas siguen siendo exactas. `playbackRate` cambia la velocidad y el nodo `tono` (el código está en `<script id="estirador">`) corrige la altura. La batería va por una entrada aparte y nunca cambia de tono. A velocidad y tono originales el nodo no se usa.
+- El nodo retrasa el sonido 8192 muestras (`RET` y `RETRASO`, el mismo valor en los dos sitios). `lanzar()` y `render()` lo compensan.
 - Reproducción y exportación comparten `montar()` y `ganancias()`. No duplicar esa lógica.
 
 ## Nombre
@@ -37,6 +39,7 @@ Con la aplicación ya instalada, en PowerShell y con la aplicación cerrada:
     & $py app\app.py --navegador      # imprime una URL, para depurar
     & $py pruebas\probar_motor.py
     & $py pruebas\probar_datos.py
+    node pruebas\probar_sonido.js     # necesita Node.js
 
 Datos en `%LOCALAPPDATA%\SeparadorGuitarras`: `env`, `modelos`, `canciones`, `registro.txt` (aplicación) e `instalacion.txt` (preparación). `SG_DATOS` cambia esa carpeta: úsala en pruebas para no tocar las canciones del usuario.
 
