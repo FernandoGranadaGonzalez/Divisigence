@@ -1,0 +1,28 @@
+name: Publicar versión
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión de prueba (no se publica)"
+        default: "0.0.1"
+permissions:
+  contents: write
+jobs:
+  instalador:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y nsis gcc-mingw-w64-x86-64 python3-pip
+      - run: bash instalador/empaquetar.sh "$VERSION"
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: dist/*.exe
+      - if: github.ref_type == 'tag'
+        run: gh release create "$GITHUB_REF_NAME" dist/*.exe --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

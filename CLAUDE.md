@@ -1,0 +1,61 @@
+# Divisigence
+
+Aplicación de escritorio para Windows (ventana propia, sin navegador) que separa una canción en instrumentos y prepara un backing track. El usuario habla español: interfaz, comentarios, mensajes y commits en español.
+
+## Estructura
+
+- `app/app.py`: ventana (pywebview con WebView2) y servidor Flask interno en 127.0.0.1, con puerto aleatorio y una clave por sesión. Los trabajos van en un hilo, de uno en uno.
+- `app/motor.py`: descarga de modelos, inferencia por trozos y audio. `separar()` calcula solo las pistas que faltan.
+- `app/index.html`: toda la interfaz, en un solo archivo y sin dependencias externas.
+- `app/roformer/`: modelos tomados de python-audio-separator (MIT), con cambios mínimos. No reescribir.
+- `app/preparar.py`: instala PyTorch y dependencias. Lo ejecuta el lanzador la primera vez.
+- `instalador/`: lanzador en C, instalador NSIS y `empaquetar.sh`.
+- `pruebas/`: comprobaciones que no necesitan modelos.
+
+## Cómo encaja el audio
+
+- Primero 6 pistas (BS-Roformer SW). `other` se recalcula como el original menos el resto.
+- `lead_ia.wav` sale de la pista de guitarra. La rítmica NO se guarda: es guitarra menos solista.
+- `rit_der.wav` (tercera guitarra) es la parte de la rítmica situada a la derecha.
+- `coros.wav` sale de la pista de voces. La voz principal es voces menos coros.
+- En `index.html` cada canal es una suma de pistas con signo (`hacerCanales`, `compGuit`). Regla que hay que mantener: con todo activado, la suma es la canción original.
+- Los instrumentos sin marcar van a `otros` o al canal «Resto», que se oculta si apenas suena.
+- Reproducción y exportación comparten `montar()` y `ganancias()`. No duplicar esa lógica.
+
+## Nombre
+
+La aplicación se llama Divisigence; hasta la 2.0.0 era «Separador de guitarras». Conservan el nombre antiguo a propósito, para que quien actualice no pierda canciones ni vuelva a descargar varios GB: la carpeta de datos `SeparadorGuitarras`, la de instalación y la clave de desinstalación `SeparadorDeGuitarras`, el mutex de `app.py` y las variables `SG_*`. No renombrarlos sin migrar los datos.
+
+## Ejecutar y probar
+
+Con la aplicación ya instalada, en PowerShell y con la aplicación cerrada:
+
+    $py = "$env:LOCALAPPDATA\SeparadorGuitarras\env\Scripts\python.exe"
+    & $py app\app.py                  # ventana, con el código de esta carpeta
+    & $py app\app.py --navegador      # imprime una URL, para depurar
+    & $py pruebas\probar_motor.py
+    & $py pruebas\probar_datos.py
+
+Datos en `%LOCALAPPDATA%\SeparadorGuitarras`: `env`, `modelos`, `canciones`, `registro.txt` (aplicación) e `instalacion.txt` (preparación). `SG_DATOS` cambia esa carpeta: úsala en pruebas para no tocar las canciones del usuario.
+
+## Instalador
+
+`bash instalador/empaquetar.sh 2.0.0` solo funciona en Linux (o WSL). GitHub Actions lo genera al subir una etiqueta `v2.0.0`.
+
+Si cambian las dependencias, hay que subir el número de `instalado-2.txt` en `lanzador.c` Y en `preparar.py`. Si no, quien actualice no las recibirá.
+
+El instalador y el desinstalador no siguen mientras la aplicación esté abierta (mutex de `app.py` y ventana `DivisigencePreparar` de `lanzador.c`). Si se cambia uno de esos nombres, cambiarlo también en `instalador.nsi`.
+
+## Cuidado con
+
+- Las pistas se escriben con `motor.guardar()`, que solo les da su nombre cuando están enteras: `separar()` da por buena cualquier `.wav` que exista.
+- Cada dirección de un modelo lleva el SHA-256 de su archivo. Si cambia una, hay que cambiar también el hash.
+- No subir modelos, canciones ni audio al repositorio. Los modelos no tienen una licencia clara.
+- PyTorch 2.7.1: cu128 para RTX 50 y cu126 para el resto. Las versiones nuevas dejan fuera tarjetas antiguas.
+- Cargar modelos siempre con `weights_only=True`.
+
+## Sin comprobar todavía (25-12-2026)
+
+- Separación de coros con el modelo real, en particular que voz y coros no salgan intercambiados.
+- El flujo de GitHub Actions.
+- El instalador se probó en Wine. El usuario confirmó que la versión 1 (navegador) funcionaba en su PC con NVIDIA.

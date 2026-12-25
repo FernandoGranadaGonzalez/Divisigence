@@ -1,0 +1,316 @@
+"""Separación de audio: 6 pistas y, después, guitarra solista / rítmica."""
+import hashlib
+import http.client
+import subprocess
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import torch
+
+SR = 44100
+# Cada dirección va con el SHA-256 de su archivo: no todas ofrecen el mismo
+HF = "https://huggingface.co/noblebarkrr/mvsepless_resources/resolve/main/"
+
+MODELO_6 = dict(
+    archivo="BS-Roformer-SW.ckpt",
+    urls=[
+        ("https://github.com/nomadkaraoke/python-audio-separator/releases/download/model-configs/BS-Roformer-SW.ckpt",
+         "24e7d35ee9c64415673d3fd33e06a67cac2c103c5df6267ba1576459c775916e"),
+        (HF + "bs_roformer/bs_6stem.ckpt", "06fd1dbadac852fca293f306b1791aac4f8e01cb37ea682485a644ee692aa58b"),
+    ],
+    trozo=588800,
+    solape=2,
+)
+PISTAS_6 = ["bass", "drums", "other", "vocals", "guitar", "piano"]
+
+MODELO_GUIT = dict(
+    archivo="lead_rhythm_guitar.ckpt",
+    urls=[(HF + "mel_band_roformer/mbr_lead_rhythm_guitar_listra92.ckpt",
+           "b3c47bca33609ca1ba0bb2d2076410bfd1eb941b051b72afc1f3e24d12b17eef")],
+    trozo=132300,
+    solape=4,
+)
+
+KARAOKE = "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt"
+SHA_KARAOKE = "1de20d459332fe8869aeb01327a31df0032262706e1365114e852dc271779813"
+MODELO_COROS = dict(
+    archivo=KARAOKE,
+    urls=[
+        ("https://github.com/nomadkaraoke/python-audio-separator/releases/download/model-configs/" + KARAOKE, SHA_KARAOKE),
+        ("https://huggingface.co/jarredou/aufr33-viperx-karaoke-melroformer-model/resolve/main/" + KARAOKE, SHA_KARAOKE),
+    ],
+    trozo=352800,
+    solape=2,
+)
+
+
+class ErrorApp(Exception):
+    """Error con un mensaje pensado para mostrarlo tal cual."""
+
+
+def dispositivo():
+    if torch.cuda.is_available():
+        try:  # comprueba que esta version de PyTorch admite la tarjeta
+            (torch.ones(8, 8, device="cuda") @ torch.ones(8, 8, device="cuda")).sum().item()
+            return torch.device("cuda"), torch.cuda.get_device_name(0)
+        except Exception:
+            pass
+    return torch.device("cpu"), "Procesador (sin tarjeta gráfica)"
+
+
+# ---------- descargas ----------
+def _sha256(ruta):
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        for b in iter(lambda: f.read(1 << 22), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _descargar(url, parcial, aviso):
+    """Descarga en `parcial`, siguiendo desde donde se quedó si el servidor lo admite."""
+    hecho = parcial.stat().st_size if parcial.exists() else 0
+    cab = {"User-Agent": "Divisigence/1.0"} | ({"Range": f"bytes={hecho}-"} if hecho else {})
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, headers=cab), timeout=60)
+    except urllib.error.HTTPError as e:
+        if e.code == 416:  # no queda nada por descargar: lo decide la comprobación del archivo
+            return
+        raise
+    with r:
+        if hecho and not (r.status == 206 and (r.headers.get("Content-Range") or "").startswith(f"bytes {hecho}-")):
+            hecho = 0  # el servidor envía el archivo desde el principio
+        falta = int(r.headers.get("Content-Length") or 0)
+        total = hecho + falta if falta else 0
+        with open(parcial, "ab" if hecho else "wb") as f:
+            while bloque := r.read(1 << 20):
+                f.write(bloque)
+                hecho += len(bloque)
+                aviso(hecho / total if total else 0, f"{hecho >> 20} de {total >> 20} MB")
+    if total and hecho != total:
+        raise OSError("la descarga se cortó")
+
+
+def asegurar_modelo(m, carpeta, aviso):
+    destino = Path(carpeta) / m["archivo"]
+    if destino.exists():
+        return destino
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fallos = []
+    for url, sha in m["urls"]:
+        # Un parcial por archivo distinto, para no mezclar trozos de dos versiones
+        parcial = destino.with_suffix(".parcial" if sha == m["urls"][0][1] else f".{sha[:8]}.parcial")
+        for _ in range(3):
+            reanuda = parcial.exists()
+            try:
+                _descargar(url, parcial, aviso)
+            except (OSError, http.client.HTTPException) as e:  # lo descargado se conserva para seguir después
+                fallo = str(e)
+                if isinstance(e, urllib.error.HTTPError):
+                    break
+                continue
+            if _sha256(parcial) == sha:
+                parcial.replace(destino)
+                for p in {destino.with_suffix(f".{s[:8]}.parcial") for _, s in m["urls"]} | {destino.with_suffix(".parcial")}:
+                    p.unlink(missing_ok=True)
+                return destino
+            parcial.unlink()
+            fallo = "el archivo descargado no coincide con el original"
+            if not reanuda:  # estaba entero y es otro: repetir no serviría
+                break
+        fallos.append(f"{url.split('/')[2]}: {fallo}")
+    raise ErrorApp("No se pudo descargar el modelo. Comprueba la conexión y vuelve a intentarlo: seguirá desde donde se quedó. ("
+                   + "; ".join(fallos) + ")")
+
+
+# ---------- carga ----------
+def _pesos(ruta):
+    # weights_only impide que el archivo ejecute código al abrirse
+    d = torch.load(ruta, map_location="cpu", weights_only=True)
+    for clave in ("state_dict", "model_state_dict", "model"):
+        if isinstance(d, dict) and isinstance(d.get(clave), dict):
+            d = d[clave]
+    return d
+
+
+def _expansion(d, dim):
+    return d["mask_estimators.0.to_freqs.0.0.0.weight"].shape[0] // dim
+
+
+def cargar_6(ruta):
+    from roformer.bs_roformer import BSRoformer
+    d = _pesos(ruta)
+    m = BSRoformer(dim=256, depth=12, stereo=True, num_stems=6, time_transformer_depth=1,
+                   freq_transformer_depth=1, dim_head=64, heads=8, flash_attn=True, mask_estimator_depth=2,
+                   mlp_expansion_factor=_expansion(d, 256), stft_hop_length=512)
+    m.load_state_dict(d)
+    return m.eval()
+
+
+def cargar_mel(ruta, capas):
+    from roformer.mel_band_roformer import MelBandRoformer
+    d = _pesos(ruta)
+    m = MelBandRoformer(dim=384, depth=capas, stereo=True, num_stems=1, time_transformer_depth=1,
+                        freq_transformer_depth=1, num_bands=60, dim_head=64, heads=8, attn_dropout=0.0,
+                        ff_dropout=0.0, flash_attn=True, mask_estimator_depth=2,
+                        mlp_expansion_factor=_expansion(d, 384), stft_hop_length=441)
+    m.load_state_dict(d)
+    return m.eval()
+
+
+# ---------- inferencia ----------
+def _pasada(modelo, x, n_pistas, trozo, solape, disp, media, aviso):
+    paso = trozo // solape
+    borde = trozo - paso
+    n = x.shape[1]
+    modo = "reflect" if n > borde else "constant"
+    p = torch.nn.functional.pad(x[None], (borde, borde), mode=modo)[0]
+    resto = (-(p.shape[1] - trozo)) % paso if p.shape[1] > trozo else trozo - p.shape[1]
+    p = torch.nn.functional.pad(p, (0, resto))
+    v = torch.hann_window(trozo + 2, periodic=False)[1:-1]
+    suma = torch.zeros(n_pistas, 2, p.shape[1])
+    peso = torch.zeros(p.shape[1])
+    inicios = range(0, p.shape[1] - trozo + 1, paso)
+    for k, a in enumerate(inicios):
+        with torch.inference_mode(), torch.autocast(disp.type, torch.float16, enabled=media):
+            y = modelo(p[None, :, a:a + trozo].to(disp))
+        y = y.reshape(n_pistas, 2, -1).float().cpu()
+        if not torch.isfinite(y).all():
+            raise FloatingPointError
+        largo = min(trozo, y.shape[-1])  # el istft puede devolver unas muestras menos
+        suma[..., a:a + largo] += y[..., :largo] * v[:largo]
+        peso[a:a + largo] += v[:largo]
+        aviso((k + 1) / len(inicios))
+    return (suma / peso.clamp_min(1e-6))[..., borde:borde + n]
+
+
+def inferir(modelo, x, n_pistas, cfg, disp, aviso):
+    """Procesa por trozos. Si falta memoria gráfica reduce el trozo y, al final, usa el procesador."""
+    trozo, media = cfg["trozo"], disp.type == "cuda"
+    while True:
+        falta = False
+        try:
+            modelo.to(disp)
+            return _pasada(modelo, x, n_pistas, trozo, cfg["solape"], disp, media, aviso)
+        except FloatingPointError:
+            if not media:
+                raise ErrorApp("El modelo ha devuelto un resultado no válido.")
+            media = False  # repetir con precisión completa
+        except torch.OutOfMemoryError:
+            falta = True
+        if falta:
+            torch.cuda.empty_cache()
+            if trozo // 2 >= 88200:
+                trozo = trozo // 2 // 1764 * 1764
+            else:
+                disp, media, trozo = torch.device("cpu"), False, cfg["trozo"]
+
+
+# ---------- audio ----------
+def ffmpeg():
+    import imageio_ffmpeg
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+OCULTA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def leer_audio(ruta):
+    r = subprocess.run([ffmpeg(), "-v", "error", "-i", str(ruta), "-map", "0:a:0", "-f", "f32le", "-ac", "2",
+                        "-ar", str(SR), "-"], capture_output=True, creationflags=OCULTA)
+    x = np.frombuffer(r.stdout, np.float32)
+    if x.size < SR:
+        raise ErrorApp("No he podido leer audio de ese archivo. Prueba con un MP3, WAV, FLAC o M4A.")
+    return torch.from_numpy(x.reshape(-1, 2).T.copy())
+
+
+def guardar(ruta, x):
+    import soundfile as sf
+    # Con otro nombre hasta que esté entera: si se cierra la aplicación a medias, no se dará por buena
+    t = Path(f"{ruta}.tmp")
+    try:
+        sf.write(str(t), x.numpy().T, SR, subtype="FLOAT", format="WAV")
+        t.replace(ruta)
+    finally:
+        t.unlink(missing_ok=True)
+
+
+def por_lado(guitarra, signo):
+    """Extrae lo que suena claramente a un lado (-1 izquierda, 1 derecha)."""
+    v = torch.hann_window(4096)
+    S = torch.stft(guitarra, 4096, 1024, window=v, return_complex=True)
+    P = torch.nn.functional.avg_pool2d((S.abs() ** 2)[None], (3, 5), 1, (1, 2), count_include_pad=False)[0]
+    pan = (P[1] - P[0]) / (P.sum(0) + 1e-9)
+    mascara = torch.sigmoid((signo * pan - 0.45) * 12)
+    return torch.istft(S * mascara, 4096, 1024, window=v, length=guitarra.shape[1])
+
+
+def leer_pista(ruta):
+    import soundfile as sf
+    return torch.from_numpy(sf.read(str(ruta), dtype="float32", always_2d=True)[0].T.copy())
+
+
+def _usar(cfg, modelos, cargar, x, n, aviso, que, fase):
+    """Descarga (si hace falta), carga y aplica un modelo, y libera la memoria."""
+    ruta = asegurar_modelo(cfg, modelos, lambda f, d: aviso(f"Descargando el modelo de {que} (solo la primera vez)", f, d))
+    aviso(fase, 0, "")
+    modelo = cargar(ruta)
+    try:
+        return inferir(modelo, x, n, cfg, dispositivo()[0], lambda f: aviso(fase, f, ""))
+    finally:
+        del modelo
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
+def separar(entrada, salida, modelos, instrumentos, aviso):
+    """Calcula solo las pistas que faltan para esos instrumentos. Devuelve advertencias.
+
+    aviso(fase, fraccion, detalle)
+    """
+    salida, notas = Path(salida), []
+    hay = lambda n: (salida / f"{n}.wav").exists()
+    for t in salida.glob("*.wav.tmp"):  # de un cierre a medias
+        t.unlink(missing_ok=True)
+
+    if not all(hay(n) for n in PISTAS_6):
+        aviso("Leyendo la canción", 0, "")
+        x = leer_audio(entrada)
+        med, des = x.mean(), x.std() + 1e-8
+        y = _usar(MODELO_6, modelos, cargar_6, (x - med) / des, 6, aviso, "instrumentos", "Separando los instrumentos") * des
+        p = dict(zip(PISTAS_6, y))
+        # "otros" recoge lo que falta, para que la suma de todo sea la canción original
+        p["other"] = x - sum(v for k, v in p.items() if k != "other")
+        aviso("Guardando las pistas", 0.5, "")
+        for k, v in p.items():
+            guardar(salida / f"{k}.wav", v)
+        del x, y, p
+
+    if instrumentos.get("guitarras", 0) >= 2:
+        g = leer_pista(salida / "guitar.wav")
+        if not hay("lead_ia"):
+            try:
+                guardar(salida / "lead_ia.wav", _usar(MODELO_GUIT, modelos, lambda r: cargar_mel(r, 4), g, 1, aviso,
+                                                      "guitarras", "Separando solista y rítmica")[0])
+            except Exception as e:  # el resto de la aplicación sigue siendo útil sin este modelo
+                print("Modelo de guitarras:", repr(e))
+                notas.append(f"No se ha podido usar el modelo de solista y rítmica ({str(e).splitlines()[0][:200]}). "
+                             "Puedes repartir las guitarras por lados.")
+        aviso("Repartiendo las guitarras", 0.5, "")
+        for n, signo in (("lead_izq", -1), ("lead_der", 1)):
+            if not hay(n):
+                guardar(salida / f"{n}.wav", por_lado(g, signo))
+        if instrumentos["guitarras"] >= 3 and hay("lead_ia") and not hay("rit_der"):
+            guardar(salida / "rit_der.wav", por_lado(g - leer_pista(salida / "lead_ia.wav"), 1))
+
+    if instrumentos.get("voz") and instrumentos.get("coros") and not hay("coros"):
+        try:
+            # El modelo quita la voz principal: de la pista de voces quedan los coros
+            guardar(salida / "coros.wav", _usar(MODELO_COROS, modelos, lambda r: cargar_mel(r, 6), leer_pista(salida / "vocals.wav"),
+                                                1, aviso, "coros", "Separando voz y coros")[0])
+        except Exception as e:
+            print("Modelo de coros:", repr(e))
+            notas.append(f"No se han podido separar los coros ({str(e).splitlines()[0][:200]}). Salen junto a la voz.")
+    return notas

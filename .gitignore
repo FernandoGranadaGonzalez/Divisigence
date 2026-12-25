@@ -1,0 +1,10 @@
+__pycache__/
+dist/
+canciones/
+modelos/
+*.ckpt
+*.wav
+*.mp3
+*.flac
+*.m4a
+.venv/

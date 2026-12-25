@@ -1,0 +1,65 @@
+# Divisigence
+
+Aplicación de Windows que separa una canción en instrumentos, distingue la guitarra **solista** de la **rítmica** y te prepara un *backing track* en el que tú eliges qué tocas en cada parte.
+
+Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu música a ningún sitio.
+
+## Qué hace
+
+- Al cargar una canción pregunta qué instrumentos suenan y muestra solo esos.
+- Separa voz, coros, batería, bajo, piano y hasta tres guitarras. El resto (sintetizador, cuerdas, vientos…) sale en una sola pista.
+- Divide la canción en partes y, en cada una, quita lo que vas a tocar tú.
+- Guarda el resultado en MP3 o WAV, y también cada pista por separado.
+
+## Instalación
+
+Descarga el instalador de la sección **Releases** y ábrelo. La primera vez que uses la aplicación descargará varios GB.
+
+- Windows 10 u 11 de 64 bits y unos 10 GB libres.
+- Recomendada una tarjeta NVIDIA. Sin ella funciona, pero mucho más despacio.
+- El instalador no está firmado, así que Windows puede mostrar un aviso: «Más información» y «Ejecutar de todas formas».
+
+## Límites
+
+- La separación entre solista y rítmica no es perfecta, sobre todo con mucha distorsión. Se puede corregir a mano en cada parte.
+- Con tres guitarras, las dos rítmicas solo se distinguen si cada una suena hacia un lado.
+
+## Modelos
+
+Este repositorio **no incluye modelos**. La aplicación los descarga de su origen la primera vez que los necesita:
+
+| Uso | Modelo |
+|---|---|
+| Instrumentos | BS-Roformer SW (6 pistas) |
+| Solista y rítmica | Mel-Band Roformer de listra92 |
+| Voz y coros | Mel-Band Roformer Karaoke de aufr33 y viperx |
+
+Los publica la comunidad y **no hemos encontrado una licencia clara para ellos**. La licencia de este repositorio no los cubre. Comprueba sus condiciones antes de darles un uso que no sea personal, y respeta los derechos de la música que proceses.
+
+## Desarrollo
+
+```
+app/          aplicación (Python, PyTorch y una interfaz HTML)
+instalador/   lanzador en C, instalador NSIS y script para generarlo
+pruebas/      comprobaciones que no necesitan modelos
+```
+
+Para probar la interfaz en cualquier sistema, sin ventana propia:
+
+```
+pip install torch==2.7.1 -r app/requisitos.txt
+python app/app.py --navegador
+```
+
+Para generar el instalador en Ubuntu o Debian:
+
+```
+sudo apt install nsis gcc-mingw-w64-x86-64 python3-pip
+bash instalador/empaquetar.sh 2.0.0
+```
+
+En GitHub se genera solo al publicar una etiqueta: `git tag v2.0.0 && git push --tags`.
+
+## Licencia
+
+MIT. `app/roformer` procede de [python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator) (MIT, ver `app/roformer/LICENSE`). El instalador incluye [uv](https://github.com/astral-sh/uv) (MIT o Apache 2.0).

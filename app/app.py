@@ -1,0 +1,294 @@
+"""Divisigence: ventana de escritorio y su canal interno."""
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+import warnings
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+DATOS = Path(os.environ.get("SG_DATOS") or
+             Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local/share") / "SeparadorGuitarras")
+CANCIONES = DATOS / "canciones"
+CANCIONES.mkdir(parents=True, exist_ok=True)
+if sys.stdout is None:  # en Windows se abre sin consola: los mensajes van a un archivo
+    sys.stdout = sys.stderr = open(DATOS / "registro.txt", "w", encoding="utf-8", buffering=1)
+
+from flask import Flask, abort, jsonify, request, send_file  # noqa: E402
+from werkzeug.serving import WSGIRequestHandler, make_server  # noqa: E402
+
+warnings.filterwarnings("ignore")
+sys.path.insert(0, str(AQUI))
+import motor  # noqa: E402
+
+CLAVE = os.environ.get("SG_CLAVE") or secrets.token_urlsafe(24)
+PISTAS = {*motor.PISTAS_6, "lead_ia", "lead_izq", "lead_der", "rit_der", "coros"}
+app = Flask(__name__, static_folder=None)
+app.config["MAX_CONTENT_LENGTH"] = 2 << 30
+trabajos, turno, escritura = {}, threading.Lock(), threading.Lock()
+ventana = None
+
+
+@app.before_request
+def solo_esta_ventana():
+    # Sin la clave de esta sesión, ningún otro programa ni página web puede usar el canal
+    dada = request.args.get("clave", "") if request.path == "/" else request.headers.get("X-Clave", "")
+    if not secrets.compare_digest(dada.encode(), CLAVE.encode()):
+        abort(403)
+
+
+def carpeta(i):
+    if not re.fullmatch(r"[0-9a-f]{12}", i) or not (CANCIONES / i).is_dir():
+        abort(404)
+    return CANCIONES / i
+
+
+def leer(c):
+    return json.loads((c / "cancion.json").read_text("utf-8"))
+
+
+def cambiar(c, **datos):
+    with escritura:
+        f = c / "cancion.json"
+        d = (leer(c) if f.exists() else {}) | datos
+        t = c / "cancion.tmp"
+        t.write_text(json.dumps(d, ensure_ascii=False), "utf-8")
+        t.replace(f)
+
+
+def lista():
+    for c in CANCIONES.iterdir():
+        try:
+            yield c, leer(c)
+        except (OSError, ValueError):
+            yield c, {}
+
+
+def limpiar():
+    """Borra lo que se quedó a medias al cerrar la aplicación. Una canción con sus pistas no se borra nunca."""
+    for c in [c for c in CANCIONES.iterdir() if c.is_dir()]:
+        f, entera = c / "cancion.json", all((c / f"{n}.wav").exists() for n in motor.PISTAS_6)
+        try:
+            d = leer(c)
+            if not isinstance(d, dict):
+                raise ValueError("no es una ficha")
+        except (FileNotFoundError, ValueError):  # ficha perdida o dañada
+            d = None
+        except OSError:  # quizá esté en uso: se deja para la próxima vez
+            continue
+        if d and d.get("lista"):
+            continue
+        if not entera:
+            shutil.rmtree(c, ignore_errors=True)
+            continue
+        try:
+            if d is None and f.exists():
+                f.replace(c / "cancion.json.mal")
+            cambiar(c, titulo=(d or {}).get("titulo") or "Canción recuperada", lista=True,
+                    fecha=(d or {}).get("fecha") or (c / "guitar.wav").stat().st_mtime,
+                    ia=(c / "lead_ia.wav").exists(), coros=(c / "coros.wav").exists())
+        except OSError as e:
+            print("No se pudo recuperar", c.name, repr(e))
+
+
+@app.get("/")
+def inicio():
+    return (AQUI / "index.html").read_text("utf-8").replace("__CLAVE__", CLAVE)
+
+
+@app.get("/api/estado")
+def estado():
+    d, nombre = motor.dispositivo()
+    c = [dict(id=c.name, titulo=d["titulo"], fecha=d["fecha"]) for c, d in lista() if d.get("lista")]
+    return jsonify(gpu=d.type == "cuda", nombre=nombre, canciones=sorted(c, key=lambda x: -x["fecha"]))
+
+
+def trabajar(i, instrumentos):
+    t, c = trabajos[i], CANCIONES / i
+    nueva = not leer(c).get("lista")
+    try:
+        with turno:
+            notas = motor.separar(next(c.glob("original*")), c, DATOS / "modelos", instrumentos,
+                                  lambda fase, f, d: t.update(fase=fase, progreso=f, detalle=d))
+        cambiar(c, lista=True, notas=notas, instrumentos=instrumentos,
+                ia=(c / "lead_ia.wav").exists(), coros=(c / "coros.wav").exists())
+        t["estado"] = "lista"
+        return
+    except motor.ErrorApp as e:
+        t.update(estado="error", error=str(e))
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        t.update(estado="error", error=f"Ha fallado la separación: {type(e).__name__}: {str(e)[:300]}")
+    if nueva:
+        shutil.rmtree(c, ignore_errors=True)
+
+
+@app.post("/api/subir")
+def subir():
+    nombre = request.args.get("nombre", "canción")
+    i = uuid.uuid4().hex[:12]
+    c = CANCIONES / i
+    c.mkdir()
+    ext = re.sub(r"[^.a-z0-9]", "", Path(nombre).suffix.lower())[:6]
+    with open(c / f"original{ext}", "wb") as f:
+        while b := request.stream.read(1 << 20):
+            f.write(b)
+    cambiar(c, titulo=Path(nombre).stem[:120], fecha=time.time(), lista=False)
+    return jsonify(id=i)
+
+
+@app.post("/api/cancion/<i>/separar")
+def separar(i):
+    c, e = carpeta(i), request.get_json()
+    if trabajos.get(i, {}).get("estado") == "en marcha":
+        abort(409)
+    ins = {k: bool(e.get(k)) for k in ("voz", "coros", "bateria", "percusion", "bajo", "piano")}
+    ins["guitarras"] = max(0, min(3, int(e.get("guitarras", 0))))
+    ins["otros"] = [str(x)[:40] for x in e.get("otros", [])][:20]
+    leer(c)
+    trabajos[i] = dict(estado="en marcha", fase="Preparando", progreso=0, detalle="")
+    threading.Thread(target=trabajar, args=(i, ins), daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.get("/api/trabajo/<i>")
+def trabajo(i):
+    return jsonify(trabajos.get(i) or abort(404))
+
+
+@app.get("/api/cancion/<i>")
+def cancion(i):
+    return jsonify(leer(carpeta(i)))
+
+
+@app.post("/api/cancion/<i>/ajustes")
+def ajustes(i):
+    cambiar(carpeta(i), ajustes=request.get_json())
+    return jsonify(ok=True)
+
+
+@app.post("/api/cancion/<i>/borrar")
+def borrar(i):
+    if trabajos.get(i, {}).get("estado") == "en marcha":
+        abort(409)
+    shutil.rmtree(carpeta(i), ignore_errors=True)
+    return jsonify(ok=True)
+
+
+@app.get("/api/cancion/<i>/pista/<n>")
+def pista(i, n):
+    f = carpeta(i) / f"{n}.wav"
+    if n not in PISTAS or not f.exists():
+        abort(404)
+    return send_file(f, mimetype="audio/wav")
+
+
+def elegir_destino(nombre, tipo):
+    if d := os.environ.get("SG_GUARDAR_EN"):  # para pruebas automáticas
+        return Path(d) / nombre
+    import webview
+    r = ventana.create_file_dialog(webview.FileDialog.SAVE, save_filename=nombre,
+                                   file_types=(f"Audio {tipo.upper()} (*.{tipo})",))
+    r = r if isinstance(r, (str, type(None))) else (r[0] if r else None)
+    if not r:
+        return None
+    return Path(r) if r.lower().endswith("." + tipo) else Path(f"{r}.{tipo}")
+
+
+@app.post("/api/guardar")
+def guardar():
+    tipo = "mp3" if request.args.get("tipo") == "mp3" else "wav"
+    datos = request.get_data()
+    nombre = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", request.args.get("nombre", "backing track")).strip(" .")
+    destino = elegir_destino(f"{nombre}.{tipo}", tipo)
+    if destino is None:
+        return jsonify(cancelado=True)
+    if tipo == "mp3":
+        r = subprocess.run([motor.ffmpeg(), "-v", "error", "-i", "-", "-b:a", "320k", "-f", "mp3", "-"],
+                           input=datos, capture_output=True, creationflags=motor.OCULTA)
+        if r.returncode:
+            return jsonify(error="No se pudo crear el MP3."), 500
+        datos = r.stdout
+    try:
+        destino.write_bytes(datos)
+    except OSError as e:
+        return jsonify(error=f"No se pudo guardar: {e.strerror}. Prueba en otra carpeta."), 500
+    return jsonify(ruta=str(destino))
+
+
+class Callado(WSGIRequestHandler):
+    def log_request(self, *a, **k):
+        pass
+
+
+def comprobar_webview2():
+    """La ventana usa WebView2, incluido en Windows 11 y casi siempre en Windows 10."""
+    import ctypes
+    import webbrowser
+    import winreg
+    c = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    for raiz, ruta in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node" + "\\" + c),
+                       (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\" + c), (winreg.HKEY_CURRENT_USER, "Software\\" + c)):
+        try:
+            with winreg.OpenKey(raiz, ruta) as k:
+                if winreg.QueryValueEx(k, "pv")[0] not in ("", "0.0.0.0"):
+                    return True
+        except OSError:
+            pass
+    ctypes.windll.user32.MessageBoxW(0, "Falta WebView2, un componente gratuito de Microsoft.\n\nSe abrirá su página de "
+                                     "descarga. Instálalo y vuelve a abrir la aplicación.", "Divisigence", 0x40)
+    webbrowser.open("https://developer.microsoft.com/microsoft-edge/webview2/")
+    return False
+
+
+def ya_abierta():
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW(None, False, "Local\\SeparadorDeGuitarras")  # Windows lo libera al cerrar. Nombre antiguo: evita abrirla a la vez que la 2.0.0
+    if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+        return False
+    ctypes.windll.user32.MessageBoxW(0, "Divisigence ya está en marcha.", "Divisigence", 0x40)
+    return True
+
+
+def principal():
+    global ventana
+    if sys.platform == "win32" and ya_abierta():
+        return
+    limpiar()
+    srv = make_server("127.0.0.1", int(os.environ.get("SG_PUERTO") or 0), app, threaded=True, request_handler=Callado)
+    url = f"http://127.0.0.1:{srv.server_port}/?clave={CLAVE}"
+    if "--navegador" in sys.argv:  # para desarrollar en otros sistemas
+        print(url, flush=True)
+        return srv.serve_forever()
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Divisigence")
+        if not comprobar_webview2():
+            return
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    import webview
+    ventana = webview.create_window("Divisigence", url, width=1200, height=760, min_size=(720, 560), maximized=True,
+                                    background_color="#cfe0da")
+    webview.start(icon=str(AQUI / "icono.ico"))
+    os._exit(0)  # corta también una separación en marcha
+
+
+if __name__ == "__main__":
+    try:
+        principal()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, f"No se ha podido abrir.\n\nEl motivo está en:\n{DATOS / 'registro.txt'}",
+                                             "Divisigence", 0x10)
+        raise
