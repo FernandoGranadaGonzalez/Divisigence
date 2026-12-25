@@ -26,6 +26,11 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - El nodo retrasa el sonido 8192 muestras (`RET` y `RETRASO`, el mismo valor en los dos sitios). `lanzar()` y `render()` lo compensan.
 - Reproducción y exportación comparten `montar()` y `ganancias()`. No duplicar esa lógica.
 
+## Deshacer y versión nueva
+
+- `guardar()` llama a `anotar()`, que compara las partes y la mezcla con la copia anterior: todo cambio que acabe en `actualizar()` se puede deshacer sin hacer nada más. «Escuchar», la velocidad y la tonalidad quedan fuera a propósito.
+- `/api/novedad` es la única conexión que no descarga modelos. Solo se hace si la persona marca la casilla (`preferencias.json`); no activarla por defecto. Una copia «en desarrollo» nunca avisa.
+
 ## Nombre
 
 La aplicación se llama Divisigence; hasta la 2.0.0 era «Separador de guitarras». Conservan el nombre antiguo a propósito, para que quien actualice no pierda canciones ni vuelva a descargar varios GB: la carpeta de datos `SeparadorGuitarras`, la de instalación y la clave de desinstalación `SeparadorDeGuitarras`, el mutex de `app.py` y las variables `SG_*`. No renombrarlos sin migrar los datos.
@@ -61,5 +66,5 @@ El instalador y el desinstalador no siguen mientras la aplicación esté abierta
 
 ## Sin comprobar todavía (25-12-2026)
 
-- El flujo de GitHub Actions.
-- El instalador se probó en Wine. El usuario confirmó que la versión 1 (navegador) funcionaba en su PC con NVIDIA.
+- Cómo suenan al oído la velocidad, la tonalidad y los coros: solo se han medido.
+- Tarjetas AMD o Intel y equipos sin NVIDIA.

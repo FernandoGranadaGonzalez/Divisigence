@@ -8,8 +8,10 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
 import warnings
+import webbrowser
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -30,6 +32,9 @@ import motor  # noqa: E402
 CLAVE = os.environ.get("SG_CLAVE") or secrets.token_urlsafe(24)
 PISTAS = {*motor.PISTAS_6, "lead_ia", "lead_izq", "lead_der", "rit_der", "voz_ia"}
 VERSION = (AQUI / "version.txt").read_text().strip() if (AQUI / "version.txt").exists() else "en desarrollo"  # lo crea empaquetar.sh
+PREFERENCIAS = DATOS / "preferencias.json"
+REPO = "FernandoGranadaGonzalez/Divisigence"
+ULTIMA = f"https://api.github.com/repos/{REPO}/releases/latest"
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 2 << 30
 trabajos, turno, escritura = {}, threading.Lock(), threading.Lock()
@@ -125,11 +130,53 @@ def inicio():
     return (AQUI / "index.html").read_text("utf-8").replace("__CLAVE__", CLAVE)
 
 
+def avisar():
+    try:
+        return json.loads(PREFERENCIAS.read_text("utf-8")).get("avisar") is True
+    except (OSError, ValueError, AttributeError):  # nadie lo ha pedido todavía, o archivo dañado
+        return False
+
+
+@app.post("/api/preferencias")
+def preferencias():
+    t = PREFERENCIAS.with_suffix(".tmp")
+    t.write_text(json.dumps({"avisar": request.get_json().get("avisar") is True}), "utf-8")
+    t.replace(PREFERENCIAS)
+    return jsonify(ok=True)
+
+
+def numeros(v):
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(v))
+    return tuple(map(int, m.groups())) if m else None
+
+
+@app.get("/api/novedad")
+def novedad():
+    """Pregunta a GitHub por la última versión, solo si la persona lo ha activado. No envía ningún dato suyo."""
+    if not avisar():
+        return jsonify(nueva=None)
+    try:
+        p = urllib.request.Request(ULTIMA, headers={"User-Agent": "Divisigence", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(p, timeout=8) as r:
+            ultima = numeros(json.loads(r.read(1 << 20))["tag_name"])
+    except Exception as e:  # sin internet, o GitHub no responde: no es un problema para seguir trabajando
+        print("No se pudo comprobar la versión:", repr(e))
+        return jsonify(nueva=None, error=True)
+    esta = numeros(VERSION)
+    return jsonify(nueva=".".join(map(str, ultima)) if ultima and esta and ultima > esta else None)
+
+
+@app.post("/api/descarga")
+def descarga():
+    webbrowser.open(f"https://github.com/{REPO}/releases/latest")
+    return jsonify(ok=True)
+
+
 @app.get("/api/estado")
 def estado():
     d, nombre = motor.dispositivo()
     c = [dict(id=c.name, titulo=d["titulo"], fecha=d["fecha"]) for c, d in lista() if d.get("lista")]
-    return jsonify(version=VERSION, gpu=d.type == "cuda", nombre=nombre, canciones=sorted(c, key=lambda x: -x["fecha"]))
+    return jsonify(version=VERSION, avisar=avisar(), gpu=d.type == "cuda", nombre=nombre, canciones=sorted(c, key=lambda x: -x["fecha"]))
 
 
 def trabajar(i, instrumentos):
@@ -282,7 +329,6 @@ class Callado(WSGIRequestHandler):
 def comprobar_webview2():
     """La ventana usa WebView2, incluido en Windows 11 y casi siempre en Windows 10."""
     import ctypes
-    import webbrowser
     import winreg
     c = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
     for raiz, ruta in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node" + "\\" + c),

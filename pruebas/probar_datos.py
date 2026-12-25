@@ -239,3 +239,41 @@ assert web.post(f"/api/cancion/{buena.name}/titulo", json=dict(titulo="  Otro   
 assert leer(buena) == {**antes, "titulo": "Otro «nombre»/1"}
 assert web.post(f"/api/cancion/{buena.name}/titulo", json=dict(titulo="  "), headers=H).status_code == 400
 print("Cambiar el nombre: bien")
+
+# ---------- aviso de versión nueva ----------
+class GitHub(BaseHTTPRequestHandler):
+    respuesta, veces = b"", 0
+
+    def do_GET(self):
+        GitHub.veces += 1
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(GitHub.respuesta)
+
+    def log_message(self, *a):
+        pass
+
+
+falso = ThreadingHTTPServer(("127.0.0.1", 0), GitHub)
+threading.Thread(target=falso.serve_forever, daemon=True).start()
+app.ULTIMA = f"http://127.0.0.1:{falso.server_port}/"
+
+
+def novedad(etiqueta, version="2.3.0"):
+    app.VERSION, GitHub.respuesta = version, json.dumps(dict(tag_name=etiqueta)).encode()
+    return web.get("/api/novedad", headers=H).json
+
+
+assert web.get("/api/estado", headers=H).json["avisar"] is False
+assert novedad("v9.9.9") == dict(nueva=None) and GitHub.veces == 0  # sin permiso no se conecta
+web.post("/api/preferencias", json=dict(avisar=True), headers=H)
+assert web.get("/api/estado", headers=H).json["avisar"] is True
+assert novedad("v2.3.1")["nueva"] == "2.3.1" and novedad("v2.10.0")["nueva"] == "2.10.0"
+for igual in ("v2.3.0", "v2.2.9", "prueba"):
+    assert novedad(igual) == dict(nueva=None)
+assert novedad("v9.9.9", "en desarrollo") == dict(nueva=None)
+GitHub.respuesta = b"<html>"
+assert web.get("/api/novedad", headers=H).json == dict(nueva=None, error=True)
+app.PREFERENCIAS.write_text("[]")
+assert web.get("/api/estado", headers=H).json["avisar"] is False
+print("Aviso de versión nueva: bien")

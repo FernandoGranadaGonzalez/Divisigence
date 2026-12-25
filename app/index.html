@@ -60,9 +60,10 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
 <main>
 <div id="aviso" class="aviso" role="alert" hidden></div>
 <div id="v-inicio">
+  <div class="aviso" id="hay-nueva" role="status" hidden><span></span> <button id="ver-nueva">Ir a la descarga</button></div>
   <label id="soltar"><input type="file" id="archivo" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg"><strong>Suelta aquí una canción</strong>o haz clic para elegirla. MP3, WAV, FLAC o M4A.</label>
   <div id="recientes" hidden><h2>Canciones ya separadas</h2><ul></ul></div>
-  <p class="nota" id="version" style="margin-top:2rem"></p>
+  <p class="nota" style="margin-top:2rem"><span id="version"></span><br><label><input type="checkbox" id="avisar"> Avisarme al abrir si hay una versión nueva</label> <span id="novedad" role="status"></span></p>
 </div>
 <div id="v-form" hidden><form id="form">
   <h2>¿Qué suena en la canción?</h2>
@@ -77,7 +78,7 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
   <div class="barra">
     <button id="play" class="principal" style="min-width:6.5rem">Tocar</button><button id="cero">Al principio</button><span id="tiempo"></span>
     <label><input type="checkbox" id="bucle"> Repetir esta parte</label>
-    <button id="dividir" style="margin-left:auto">Dividir aquí</button><button id="unir">Unir con la anterior</button>
+    <button id="deshacer" style="margin-left:auto" title="Deshacer (Ctrl+Z)" aria-label="Deshacer">↶</button><button id="rehacer" title="Rehacer (Ctrl+Y)" aria-label="Rehacer">↷</button><button id="dividir">Dividir aquí</button><button id="unir">Unir con la anterior</button>
   </div>
   <div class="barra">
     <label>Velocidad <select id="vel"></select></label><label>Tonalidad <select id="tono"></select></label>
@@ -85,7 +86,7 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
     <label>a <input type="number" id="bpm" min="40" max="240" step="1"> pulsos por minuto</label>
   </div>
   <div id="linea"><canvas id="lienzo" aria-label="Instrumentos a lo largo de la canción"></canvas><div id="cabezal"></div></div>
-  <p class="nota">Color lleno: suena en tu backing track. Color claro: no suena, porque lo tocas tú o lo has quitado. Espacio para tocar o parar, D para dividir. La velocidad y la tonalidad se aplican también a lo que exportas; la batería no cambia de tono.</p>
+  <p class="nota">Color lleno: suena en tu backing track. Color claro: no suena, porque lo tocas tú o lo has quitado. Espacio para tocar o parar, D para dividir, Ctrl+Z para deshacer. La velocidad y la tonalidad se aplican también a lo que exportas; la batería no cambia de tono.</p>
   <div class="rejilla">
     <section class="p"><h2 id="parte"></h2>
       <div>Tú tocas</div><div class="opciones" id="toca"></div>
@@ -208,7 +209,7 @@ function aviso(t){$('#aviso').hidden=!t;$('#aviso').textContent=t||''}
 async function inicio(){
   parar();gen++;buf={};pic={};id=null;vista('inicio');$('#titulo').textContent='Divisigence';
   const e=await(await pide('/api/estado')).json();
-  $('#version').textContent='Divisigence '+e.version;$('#equipo').textContent=e.gpu?'Usando '+e.nombre:'Sin tarjeta gráfica';
+  $('#version').textContent='Divisigence '+e.version;$('#avisar').checked=e.avisar;if(e.avisar&&!mirado)mirar();$('#equipo').textContent=e.gpu?'Usando '+e.nombre:'Sin tarjeta gráfica';
   if(!e.gpu)aviso('No se detecta una tarjeta NVIDIA utilizable. Funcionará con el procesador, pero mucho más despacio. Prueba a actualizar el controlador de NVIDIA.');
   $('#recientes ul').replaceChildren(...e.canciones.map(c=>{
     const li=el('li','',{className:'cancion'}),b=el('button',c.titulo,{onclick:()=>{aviso('');abrir(c.id)}}),x=el('button','Borrar');
@@ -218,6 +219,18 @@ async function inicio(){
     li.append(b,m,x);return li}));
   $('#recientes').hidden=!e.canciones.length;
 }
+
+/* Solo se consulta internet si la persona lo ha pedido con la casilla */
+let mirado=false;
+async function mirar(contar){
+  mirado=true;const di=t=>{if(contar)$('#novedad').textContent=t};di('Comprobando');
+  try{const r=await(await pide('/api/novedad')).json();if(!$('#avisar').checked)return di('');
+    $('#hay-nueva').hidden=!r.nueva;$('#hay-nueva span').textContent=r.nueva?`Hay una versión nueva: ${r.nueva}. Ciérrala antes de instalarla; tus canciones se conservan.`:'';
+    di(r.error?'No se ha podido comprobar. Se intentará la próxima vez.':r.nueva?'':'Tienes la última versión.')}
+  catch{di('')}
+}
+$('#avisar').onchange=async e=>{const si=e.target.checked;$('#novedad').textContent='';if(!si)$('#hay-nueva').hidden=true;await enviaJSON('/api/preferencias',{avisar:si}).catch(()=>{});if(si)mirar(true)};
+$('#ver-nueva').onclick=()=>envia('/api/descarga').catch(()=>{});
 
 function renombrar(li,c){
   const antes=[...li.childNodes],f=el('form'),i=el('input','',{value:c.titulo,maxLength:120,required:true}),no=el('button','Cancelar',{type:'button'});
@@ -340,11 +353,38 @@ async function abrir(i){
     aviso((info.notas||[]).join(' '));
     $('#reparto').hidden=nGuit()<2;
     $('#metodo').replaceChildren(...metodos().map(m=>new Option(m[1],m[0])));$('#orden').replaceChildren(...ORDENES().map(m=>new Option(m[1],m[0])));
-    vista('editor');pintarMezcla();todo();
+    vista('editor');pintarMezcla();todo();empezarHistoria();
   }catch(e){if(g!==gen)return;await inicio();aviso('No se pudo abrir la canción: '+e.message)}
 }
 const fin=i=>partes[i+1]?.ini??dur;
-let tg;function guardar(){clearTimeout(tg);const n=id,b={partes,mez,vel,tono,cuenta,...suyo&&{bpm}};info.ajustes=b;const t=JSON.parse(JSON.stringify(b));tg=setTimeout(()=>enviaJSON(`/api/cancion/${n}/ajustes`,t),400)}
+let tg;function guardar(){anotar();clearTimeout(tg);const n=id,b={partes,mez,vel,tono,cuenta,...suyo&&{bpm}};info.ajustes=b;const t=JSON.parse(JSON.stringify(b));tg=setTimeout(()=>enviaJSON(`/api/cancion/${n}/ajustes`,t),400)}
+
+/* ---------- deshacer y rehacer ----------
+   Guarda copias de las partes y la mezcla. «Escuchar», la velocidad y la tonalidad no cuentan: no cambian el trabajo hecho. */
+let atras=[],alante=[],foto='',ultimo='',cuando=0;
+const retrato=()=>JSON.stringify({partes,mez:Object.fromEntries(Object.entries(mez).map(([k,m])=>[k,{vol:m.vol,mudo:m.mudo}]))});
+function empezarHistoria(){atras=[];alante=[];foto=retrato();ultimo='';botones()}
+function botones(){$('#deshacer').disabled=!atras.length;$('#rehacer').disabled=!alante.length}
+function arrastre(a,b){ // qué control continuo ha cambiado, si solo ha sido uno
+  a=JSON.parse(a);b=JSON.parse(b);if(a.partes.length!==b.partes.length)return'';const d=[];
+  a.partes.forEach((p,i)=>{for(const k in p)if(JSON.stringify(p[k])!==JSON.stringify(b.partes[i][k]))d.push(k+i)});
+  for(const c in a.mez)for(const k in a.mez[c])if(a.mez[c][k]!==b.mez[c][k])d.push(k+' '+c);
+  return d.length===1&&/^(ini\d|vol )/.test(d[0])?d[0]:'';
+}
+function anotar(){
+  const f=retrato();if(f===foto)return;
+  const q=arrastre(foto,f),t=performance.now();
+  if(!(q&&q===ultimo&&t-cuando<1000))atras.push(foto); // mover un control es un solo cambio
+  if(atras.length>200)atras.shift();
+  alante=[];foto=f;ultimo=q;cuando=t;botones();
+}
+function volver(de,a){
+  if(!de.length)return;a.push(foto);foto=de.pop();ultimo='';const v=JSON.parse(foto);
+  partes=v.partes;for(const k in v.mez)Object.assign(mez[k],v.mez[k]);
+  sel=sonando&&!$('#bucle').checked?enParte(ahora()):Math.min(sel,partes.length-1);
+  pintarMezcla();todo();actualizar();botones();
+}
+$('#deshacer').onclick=()=>volver(atras,alante);$('#rehacer').onclick=()=>volver(alante,atras);
 
 /* ---------- mezcla y reproducción ---------- */
 function ganancias(p,exportar){
@@ -509,7 +549,9 @@ $('#cuenta').onchange=e=>{cuenta=e.target.checked;guardar()};
 $('#bpm').onchange=e=>{const n=Math.round(+e.target.value);if(n>=40&&n<=240){bpm=n;suyo=true;guardar()}e.target.value=bpm};
 let raton=false; // un botón pulsado con el ratón conserva el foco, pero Espacio debe seguir tocando o parando
 addEventListener('pointerdown',()=>raton=true,true);addEventListener('keydown',e=>{if(e.key==='Tab')raton=false},true);
-document.onkeydown=e=>{const t=e.target;if($('#v-editor').hidden||e.ctrlKey||e.metaKey||e.altKey||t.tagName==='SELECT'||t.type==='number')return;
+document.onkeydown=e=>{const t=e.target,l=e.key.toLowerCase();
+  if(!$('#v-editor').hidden&&(e.ctrlKey||e.metaKey)&&!e.altKey&&t.type!=='number'&&(l==='z'||l==='y')){e.preventDefault();$(l==='y'||e.shiftKey?'#rehacer':'#deshacer').click();return}
+  if($('#v-editor').hidden||e.ctrlKey||e.metaKey||e.altKey||t.tagName==='SELECT'||t.type==='number')return;
   if(e.code==='Space'&&(raton||t.tagName!=='BUTTON'&&t.type!=='checkbox')){e.preventDefault();if(!e.repeat)$('#play').click()}else if(e.key.toLowerCase()==='d')$('#dividir').click()};
 addEventListener('resize',()=>{if(!$('#v-editor').hidden)pintar()});
 

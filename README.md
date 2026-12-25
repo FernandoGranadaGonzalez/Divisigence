@@ -2,7 +2,7 @@
 
 Aplicación de Windows que separa una canción en instrumentos, distingue la guitarra **solista** de la **rítmica** y te prepara un *backing track* en el que tú eliges qué tocas en cada parte.
 
-Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu música a ningún sitio.
+Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu música a ningún sitio. Si lo activas, al abrir pregunta a GitHub si hay una versión nueva; de fábrica está apagado.
 
 ## Qué hace
 
@@ -11,6 +11,7 @@ Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu m
 - Divide la canción en partes y, en cada una, quita lo que vas a tocar tú.
 - Permite practicar más despacio o más rápido (del 50 al 120 %) sin cambiar el tono, y subir o bajar la tonalidad hasta seis semitonos.
 - Puede dar una cuenta atrás de cuatro golpes, al tempo de la canción, antes de empezar.
+- Permite deshacer y rehacer los cambios en las partes y la mezcla (Ctrl+Z y Ctrl+Y).
 - Guarda el resultado en MP3 o WAV, y también cada pista por separado.
 - Conserva las canciones separadas, comprimidas sin pérdida audible, y permite cambiarles el nombre.
 
