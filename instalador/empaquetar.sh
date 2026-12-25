@@ -14,10 +14,14 @@ find "$D" -name __pycache__ -prune -exec rm -rf {} +
 cp ../LICENSE "$D/LICENCIA.txt"
 
 python3 -m pip download --quiet --no-deps --only-binary :all: --platform win_amd64 --dest "$T/uv" uv==0.14.0
-python3 - "$T/uv" "$D/uv.exe" <<'PY'
+python3 - "$T/uv" "$D" <<'PY'
 import pathlib, sys, zipfile
 z = zipfile.ZipFile(next(pathlib.Path(sys.argv[1]).glob("uv-*.whl")))
-pathlib.Path(sys.argv[2]).write_bytes(z.read(next(n for n in z.namelist() if n.endswith("/uv.exe"))))
+d = pathlib.Path(sys.argv[2])
+(d / "uv.exe").write_bytes(z.read(next(n for n in z.namelist() if n.endswith("/uv.exe"))))
+lic = sorted(n for n in z.namelist() if ".dist-info/" in n and "LICENSE" in n)  # MIT y Apache 2.0: hay que incluirlas
+assert lic, "el paquete de uv no trae su licencia"
+(d / "LICENCIA-uv.txt").write_bytes(b"\n\n".join(z.read(n) for n in lic))
 PY
 
 x86_64-w64-mingw32-windres -DVERSION_COMAS="${V//./,},0" lanzador.rc -O coff -o "$T/rc.o"

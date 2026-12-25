@@ -13,12 +13,12 @@ jobs:
   instalador:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: sudo apt-get update && sudo apt-get install -y nsis gcc-mingw-w64-x86-64 python3-pip
       - run: bash instalador/empaquetar.sh "$VERSION"
         env:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: instalador
           path: dist/*.exe
