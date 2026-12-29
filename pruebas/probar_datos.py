@@ -21,6 +21,7 @@ import soundfile  # noqa: E402
 import torch  # noqa: E402
 
 import app  # noqa: E402
+import etiquetas  # noqa: E402
 import motor  # noqa: E402
 
 # ---------- descargas ----------
@@ -239,6 +240,62 @@ assert web.post(f"/api/cancion/{buena.name}/titulo", json=dict(titulo="  Otro   
 assert leer(buena) == {**antes, "titulo": "Otro «nombre»/1"}
 assert web.post(f"/api/cancion/{buena.name}/titulo", json=dict(titulo="  "), headers=H).status_code == 400
 print("Cambiar el nombre: bien")
+
+# ---------- metadatos ----------
+FF = motor.ffmpeg()
+JPG, PNG = (app.subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", "-c:v", f, "-f",
+                                "image2pipe", "-"], capture_output=True).stdout for f in ("mjpeg", "png"))
+DATOS = dict(titulo="Canción ñ «日本» ; = # \\ x", artista="Estopa", interpretes="Ana & Luis", album="¿La Calle?", artista_album="Varios",
+             ano="2004", genero="Rock", compositor="José", pista="3/11", disco="1/2", comentario="uno\ndos = 2")
+app.motor.torch.manual_seed(0)
+motor.guardar(Path(tmp.name), "tono", torch.randn(2, 44100) * .1)
+wav = app.subprocess.run([FF, "-v", "error", "-i", str(Path(tmp.name) / "tono.flac"), "-c:a", "pcm_s16le", "-bitexact", "-f", "wav",
+                          str(Path(tmp.name) / "tono.wav")], capture_output=True) and (Path(tmp.name) / "tono.wav").read_bytes()
+os.environ["SG_GUARDAR_EN"] = tmp.name
+
+
+def leer_archivo(f):
+    return etiquetas.leer(f, FF)
+
+
+def sonido(f):
+    return app.subprocess.run([FF, "-v", "error", "-i", str(f), "-map", "0:a", "-f", "md5", "-"], capture_output=True).stdout
+
+
+def exportar(i, tipo, nombre="Prueba - Backing Track"):
+    r = web.post(f"/api/guardar?cancion={i}&tipo={tipo}&nombre={nombre}", data=wav, headers=H).json
+    assert Path(r["ruta"]).name == f"{nombre}.{tipo}"
+    return Path(r["ruta"])
+
+
+for imagen in (JPG, PNG):
+    for tipo, f in (("wav", etiquetas.en_wav(wav, DATOS, imagen)), ("mp3", None)):
+        i = web.post(f"/api/subir?nombre=03 archivo.{tipo}", data=f or salida.read_bytes(), headers=H).json["id"]
+        c = web.get(f"/api/cancion/{i}", headers=H).json
+        assert c["titulo"] == DATOS["titulo"] and c["meta"] == DATOS and c["portada"]  # se leen al subirla
+        assert web.get(f"/api/cancion/{i}/portada", headers=H).data == imagen
+        salida = exportar(i, "mp3")
+        assert leer_archivo(salida) == (DATOS, imagen)  # y se conservan al exportar
+        assert leer_archivo(exportar(i, "wav")) == (DATOS, imagen) and sonido(salida.with_suffix(".wav")) == sonido(Path(tmp.name) / "tono.wav")
+
+nuevos = DATOS | dict(titulo="  Otra\x00  ", artista="Nadie", desconocido="x")
+r = web.post(f"/api/cancion/{i}/meta", json=nuevos, headers=H).json
+assert r["titulo"] == "Otra" and r["meta"] == DATOS | dict(titulo="Otra", artista="Nadie")
+assert web.post(f"/api/cancion/{i}/meta", json=dict(titulo=""), headers=H).json["meta"]["titulo"] == "Otra"
+web.post(f"/api/cancion/{i}/titulo", json=dict(titulo="Tercera"), headers=H)
+assert web.post(f"/api/cancion/{i}/portada", data=b"<svg/>", headers=H).status_code == 400
+web.post(f"/api/cancion/{i}/portada", data=b"", headers=H)
+c = web.get(f"/api/cancion/{i}", headers=H).json
+assert c["meta"]["titulo"] == "Tercera" and not c["portada"]  # quitada: no vuelve la del original
+assert leer_archivo(exportar(i, "mp3"))[1] is None
+
+i = web.post("/api/subir?nombre=Sin datos.wav", data=wav, headers=H).json["id"]
+assert web.get(f"/api/cancion/{i}", headers=H).json["titulo"] == "Sin datos" and leer_archivo(exportar(i, "wav"))[0]["titulo"] == "Sin datos"
+f = app.CANCIONES / i / "cancion.json"  # separada con una versión anterior
+f.write_text(json.dumps({k: v for k, v in json.loads(f.read_text("utf-8")).items() if k != "meta"}), "utf-8")
+assert web.get(f"/api/cancion/{i}", headers=H).json["meta"]["titulo"] == ""
+assert etiquetas.leer(Path("no existe"), FF) == (etiquetas.limpiar({}), None)
+print("Metadatos: bien")
 
 # ---------- aviso de versión nueva ----------
 class GitHub(BaseHTTPRequestHandler):

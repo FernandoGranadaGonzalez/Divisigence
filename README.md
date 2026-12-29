@@ -12,6 +12,7 @@ Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu m
 - Permite practicar más despacio o más rápido (del 50 al 120 %) sin cambiar el tono, y subir o bajar la tonalidad hasta seis semitonos.
 - Puede dar una cuenta atrás de cuatro golpes, al tempo de la canción, antes de empezar.
 - Permite deshacer y rehacer los cambios en las partes y la mezcla (Ctrl+Z y Ctrl+Y).
+- Lee los metadatos de la canción (título, artista, álbum, portada…), permite editarlos y los conserva al exportar.
 - Guarda el resultado en MP3 o WAV, y también cada pista por separado.
 - Conserva las canciones separadas, comprimidas sin pérdida audible, y permite cambiarles el nombre.
 

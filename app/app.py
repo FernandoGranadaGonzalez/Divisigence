@@ -27,6 +27,7 @@ from werkzeug.serving import WSGIRequestHandler, make_server  # noqa: E402
 
 warnings.filterwarnings("ignore")
 sys.path.insert(0, str(AQUI))
+import etiquetas  # noqa: E402
 import ligero  # noqa: E402
 import motor  # noqa: E402
 
@@ -273,8 +274,55 @@ def subir():
     with open(c / f"original{ext}", "wb") as f:
         while b := request.stream.read(1 << 20):
             f.write(b)
-    cambiar(c, titulo=Path(nombre).stem[:120], fecha=time.time(), lista=False)
+    leer_metadatos(c)
+    cambiar(c, titulo=leer(c)["meta"]["titulo"][:120] or Path(nombre).stem[:120], fecha=time.time(), lista=False)
     return jsonify(id=i)
+
+
+def leer_metadatos(c):
+    """Toma los metadatos y la portada del archivo original. Solo la primera vez: después mandan los de la persona."""
+    original = next(c.glob("original*"), None)
+    d, portada = etiquetas.leer(original, motor.ffmpeg()) if original else ({}, None)
+    if portada and not (c / "portada").exists():
+        poner_portada(c, portada)
+    cambiar(c, meta=etiquetas.limpiar(d))
+
+
+def poner_portada(c, datos):
+    t = c / "portada.tmp"
+    t.write_bytes(datos)
+    t.replace(c / "portada")
+
+
+@app.post("/api/cancion/<i>/meta")
+def meta(i):
+    c, m = carpeta(i), etiquetas.limpiar(request.get_json())
+    # El título es también el nombre de la canción en la aplicación; sin título, conserva el que tenía
+    m["titulo"] = m["titulo"][:120] or leer(c)["titulo"]
+    cambiar(c, meta=m, titulo=m["titulo"])
+    return jsonify(meta=m, titulo=m["titulo"])
+
+
+@app.get("/api/cancion/<i>/portada")
+def portada(i):
+    f = carpeta(i) / "portada"
+    if not f.exists():
+        abort(404)
+    b = f.read_bytes()
+    return app.response_class(b, mimetype=etiquetas.tipo_imagen(b) or "application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/cancion/<i>/portada")
+def cambiar_portada(i):
+    """Sin datos, la quita."""
+    c, b = carpeta(i), request.get_data()
+    if not b:
+        (c / "portada").unlink(missing_ok=True)
+    elif etiquetas.tipo_imagen(b) and len(b) <= etiquetas.MAX_PORTADA:
+        poner_portada(c, b)
+    else:
+        abort(400)
+    return jsonify(ok=True)
 
 
 @app.post("/api/cancion/<i>/separar")
@@ -304,7 +352,10 @@ def trabajo(i):
 
 @app.get("/api/cancion/<i>")
 def cancion(i):
-    return jsonify(leer(carpeta(i)))
+    c = carpeta(i)
+    if not isinstance(leer(c).get("meta"), dict):  # separada con la 2.4.0 o anterior
+        leer_metadatos(c)
+    return jsonify(**leer(c), portada=(c / "portada").exists())
 
 
 @app.post("/api/cancion/<i>/ajustes")
@@ -318,7 +369,8 @@ def titulo(i):
     c, nuevo = carpeta(i), " ".join(str(request.get_json().get("titulo", "")).split())[:120]
     if not nuevo:
         abort(400)
-    cambiar(c, titulo=nuevo)
+    m = leer(c).get("meta")
+    cambiar(c, titulo=nuevo, **({"meta": m | {"titulo": nuevo}} if isinstance(m, dict) else {}))
     return jsonify(titulo=nuevo)
 
 
@@ -355,15 +407,22 @@ def guardar():
     tipo = "mp3" if request.args.get("tipo") == "mp3" else "wav"
     datos = request.get_data()
     nombre = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", request.args.get("nombre", "backing track")).strip(" .")
+    c = carpeta(request.args.get("cancion", ""))
+    d, f = leer(c), c / "portada"
+    m = d.get("meta") or {}
+    m = m | {"titulo": m.get("titulo") or d.get("titulo", "")}
+    imagen = f.read_bytes() if f.exists() else None
     destino = elegir_destino(f"{nombre}.{tipo}", tipo)
     if destino is None:
         return jsonify(cancelado=True)
     if tipo == "mp3":
-        r = subprocess.run([motor.ffmpeg(), "-v", "error", "-i", "-", "-b:a", "320k", "-f", "mp3", "-"],
+        r = subprocess.run([motor.ffmpeg(), "-v", "error", "-i", "-", "-b:a", "320k", "-id3v2_version", "0", "-write_id3v1", "0", "-f", "mp3", "-"],
                            input=datos, capture_output=True, creationflags=motor.OCULTA)
         if r.returncode:
             return jsonify(error="No se pudo crear el MP3."), 500
-        datos = r.stdout
+        datos = etiquetas.id3(m, imagen) + r.stdout
+    else:
+        datos = etiquetas.en_wav(datos, m, imagen)
     try:
         destino.write_bytes(datos)
     except OSError as e:

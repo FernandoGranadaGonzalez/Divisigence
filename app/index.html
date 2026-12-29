@@ -27,6 +27,16 @@ main{padding:0 1.5rem 3rem;max-width:1500px;margin:auto}
 #progreso{background:var(--panel);padding:3rem 1.5rem}
 #progreso strong{font-size:1.5rem;font-weight:600}
 progress{width:100%;height:16px;margin:1rem 0 .4rem;accent-color:var(--tinta)}
+/* datos de la canción */
+.oculto{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+#meta{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1.2rem;margin-bottom:1rem;padding:1rem 1.2rem}
+#portada{display:grid;place-items:center;width:136px;height:136px;padding:0;overflow:hidden;color:var(--suave);background:#fff}
+#portada img{width:100%;height:100%;object-fit:contain}#sinportada{width:136px;margin-top:.4rem;padding:.2rem;font-size:.9rem}
+.campos{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr));gap:.5rem .9rem}
+.campos label{display:block;font-size:.88rem;color:var(--suave)}.campos .ancho{grid-column:1/-1}
+.campos input,.campos textarea{display:block;width:100%;padding:.35rem .5rem;border:1.5px solid var(--linea);border-radius:4px;background:#fff;color:var(--tinta);font:inherit;font-size:1rem}
+#meta details{margin-top:.6rem}#meta summary{cursor:pointer;width:max-content}#meta details .campos{margin-top:.5rem}
+@media(max-width:520px){#meta{grid-template-columns:minmax(0,1fr)}}
 /* editor */
 .barra{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.8rem}
 #tiempo{font-variant-numeric:tabular-nums;font-size:1.25rem;min-width:8.6rem}
@@ -78,6 +88,13 @@ select{padding:.45rem;border:1.5px solid var(--tinta);border-radius:4px;backgrou
 </form></div>
 <div id="v-progreso" hidden><div id="progreso"><strong id="fase" aria-live="polite"></strong><progress id="pbar" max="1"></progress><div id="detalle" class="nota"></div><button id="cancelar" style="margin-top:1rem" hidden>Cancelar</button></div></div>
 <div id="v-editor" hidden>
+  <section class="p" id="meta"><h2 class="oculto">Datos de la canción</h2>
+    <div><button type="button" id="portada" aria-label="Cambiar la imagen de portada"><img alt="" hidden><span>Elegir portada</span></button>
+      <input type="file" id="imagen" accept="image/*" hidden><button type="button" id="sinportada">Quitar</button></div>
+    <div><div class="campos" id="campos"></div>
+      <details><summary>Más datos</summary><div class="campos" id="campos2"></div></details>
+      <p class="nota">Los cambios se guardan solos y se incluyen en los MP3 y WAV que exportes. <span id="metaestado" role="status"></span></p></div>
+  </section>
   <div class="barra">
     <button id="play" class="principal" style="min-width:6.5rem">Tocar</button><button id="cero">Al principio</button><span id="tiempo"></span>
     <label><input type="checkbox" id="bucle"> Repetir esta parte</label>
@@ -308,8 +325,40 @@ async function separar(n,ins){
 $('#archivo').onchange=e=>{elegir(e.target.files[0]);e.target.value=''};
 const z=$('#soltar');
 document.ondragover=e=>{e.preventDefault();z.classList.add('sobre')};document.ondragleave=()=>z.classList.remove('sobre');
-document.ondrop=e=>{e.preventDefault();z.classList.remove('sobre');if(!$('#v-inicio').hidden)elegir(e.dataTransfer.files[0])};
-$('#volver').onclick=()=>{aviso('');inicio()};
+document.ondrop=e=>{e.preventDefault();z.classList.remove('sobre');const f=e.dataTransfer.files[0];if(!$('#v-inicio').hidden)elegir(f);else if(!$('#v-editor').hidden&&f?.type.startsWith('image/'))ponerPortada(f)};
+$('#volver').onclick=async()=>{aviso('');await guardando;inicio()};
+
+/* ---------- datos de la canción ---------- */
+const DATOS=[['titulo','Título'],['artista','Artista'],['album','Álbum'],['interpretes','Intérpretes'],['ano','Año'],['genero','Género'],['artista_album','Artista del álbum'],['compositor','Compositor'],['pista','Número de pista'],['disco','Número de disco'],['comentario','Comentario']];
+let guardando=Promise.resolve(),urlPortada='';
+DATOS.forEach(([k,n],i)=>{const l=el('label',n),c=el(k==='comentario'?'textarea':'input','',{id:'m-'+k,maxLength:k==='comentario'?2000:k==='titulo'?120:300});
+  if(k==='comentario'){l.className='ancho';c.rows=2}else c.onkeydown=e=>{if(e.key==='Enter')c.blur()};
+  c.autocomplete='off';c.onchange=guardarDatos;l.append(c);$(i<6?'#campos':'#campos2').append(l)});
+function pintarDatos(){for(const[k]of DATOS)$('#m-'+k).value=info.meta[k]||'';$('#m-titulo').value||=info.titulo;$('#metaestado').textContent='';pintarPortada()}
+async function pintarPortada(){
+  const g=gen,im=$('#portada img'),b=info.portada?await(await pide(`/api/cancion/${id}/portada`)).blob().catch(()=>null):null;if(g!==gen)return;
+  URL.revokeObjectURL(urlPortada);urlPortada=b?URL.createObjectURL(b):'';im.hidden=!b;if(b)im.src=urlPortada;else im.removeAttribute('src');
+  $('#portada span').hidden=!!b;$('#sinportada').hidden=!b;
+}
+// los cambios se guardan en orden, y exportar espera a que acaben
+function encolar(f){const g=gen,di=t=>{if(g===gen)$('#metaestado').textContent=t};guardando=guardando.then(f).then(()=>di('Guardado.'),()=>di('No se ha podido guardar.'));return guardando}
+function guardarDatos(){
+  const n=id,d=Object.fromEntries(DATOS.map(([k])=>[k,$('#m-'+k).value]));
+  return encolar(async()=>{const r=await enviaJSON(`/api/cancion/${n}/meta`,d);if(!r.ok)throw 0;const j=await r.json();
+    if(id===n){info.meta=j.meta;info.titulo=j.titulo;$('#titulo').textContent=j.titulo;if(!$('#m-titulo').value)$('#m-titulo').value=j.titulo}});
+}
+async function ponerPortada(f){
+  const n=id;let b=f;
+  try{ // las imágenes enormes o de otro formato se pasan a JPEG
+    const m=await createImageBitmap(f),e=Math.min(1,1400/Math.max(m.width,m.height));
+    if(e<1||f.size>2e6||!/^image\/(jpeg|png)$/.test(f.type)){const c=el('canvas');c.width=Math.round(m.width*e);c.height=Math.round(m.height*e);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(m,0,0,c.width,c.height);b=await new Promise(r=>c.toBlob(r,'image/jpeg',.9))}
+  }catch{$('#metaestado').textContent='No se ha podido abrir esa imagen.';return}
+  return cambiarPortada(n,b);
+}
+function cambiarPortada(n,b){return encolar(async()=>{const r=await envia(`/api/cancion/${n}/portada`,b);if(!r.ok)throw 0;if(id===n){info.portada=!!b;await pintarPortada()}})}
+$('#portada').onclick=()=>$('#imagen').click();
+$('#imagen').onchange=e=>{if(e.target.files[0])ponerPortada(e.target.files[0]);e.target.value=''};
+$('#sinportada').onclick=()=>cambiarPortada(id,null);
 
 /* ---------- canales: cada uno es una suma de pistas con signo ----------
    Así la suma de todos los canales es siempre la canción original. */
@@ -379,7 +428,7 @@ async function abrir(i){
     aviso((info.notas||[]).join(' '));
     $('#reparto').hidden=nGuit()<2;
     $('#metodo').replaceChildren(...metodos().map(m=>new Option(m[1],m[0])));$('#orden').replaceChildren(...ORDENES().map(m=>new Option(m[1],m[0])));
-    vista('editor');pintarMezcla();todo();empezarHistoria();
+    vista('editor');pintarDatos();pintarMezcla();todo();empezarHistoria();
   }catch(e){if(g!==gen)return;await inicio();aviso('No se pudo abrir la canción: '+e.message)}
 }
 const fin=i=>partes[i+1]?.ini??dur;
@@ -573,11 +622,12 @@ async function ritmo(){
 for(const i of['#vel','#tono'])$(i).onchange=()=>{if(raton)$(i).blur();ritmo()};
 $('#cuenta').onchange=e=>{cuenta=e.target.checked;guardar()};
 $('#bpm').onchange=e=>{const n=Math.round(+e.target.value);if(n>=40&&n<=240){bpm=n;suyo=true;guardar()}e.target.value=bpm};
+const escribe=t=>t.tagName==='TEXTAREA'||t.tagName==='INPUT'&&!['range','checkbox','radio'].includes(t.type);
 let raton=false; // un botón pulsado con el ratón conserva el foco, pero Espacio debe seguir tocando o parando
 addEventListener('pointerdown',()=>raton=true,true);addEventListener('keydown',e=>{if(e.key==='Tab')raton=false},true);
 document.onkeydown=e=>{const t=e.target,l=e.key.toLowerCase();
-  if(!$('#v-editor').hidden&&(e.ctrlKey||e.metaKey)&&!e.altKey&&t.type!=='number'&&(l==='z'||l==='y')){e.preventDefault();$(l==='y'||e.shiftKey?'#rehacer':'#deshacer').click();return}
-  if($('#v-editor').hidden||e.ctrlKey||e.metaKey||e.altKey||t.tagName==='SELECT'||t.type==='number')return;
+  if(!$('#v-editor').hidden&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!escribe(t)&&(l==='z'||l==='y')){e.preventDefault();$(l==='y'||e.shiftKey?'#rehacer':'#deshacer').click();return}
+  if($('#v-editor').hidden||e.ctrlKey||e.metaKey||e.altKey||t.tagName==='SELECT'||t.tagName==='SUMMARY'||escribe(t))return;
   if(e.code==='Space'&&(raton||t.tagName!=='BUTTON'&&t.type!=='checkbox')){e.preventDefault();if(!e.repeat)$('#play').click()}else if(e.key.toLowerCase()==='d')$('#dividir').click()};
 addEventListener('resize',()=>{if(!$('#v-editor').hidden)pintar()});
 
@@ -602,7 +652,8 @@ async function render(c){
 async function exportar(tipo,c){
   const est=$('#expestado'),como=[vel!==1&&Math.round(vel*100)+' %',tono&&(tono>0?'+':'')+tono].filter(Boolean).join(', ');est.textContent='Preparando el archivo'+(como?'. Con otra velocidad o tonalidad puede tardar un minuto o más':'');
   try{
-    const r=await envia(`/api/guardar?tipo=${tipo}&nombre=${encodeURIComponent(`${info.titulo} - ${c?c.n:'backing track'}${como?` (${como})`:''}`)}`,wav(await render(c))),j=await r.json();
+    document.activeElement?.closest?.('#meta')&&document.activeElement.blur();await guardando;
+    const r=await envia(`/api/guardar?cancion=${id}&tipo=${tipo}&nombre=${encodeURIComponent(`${info.titulo}${como?` (${como})`:''} - ${c?c.n:'Backing Track'}`)}`,wav(await render(c))),j=await r.json();
     if(j.error)throw Error(j.error);est.textContent=j.cancelado?'':'Guardado en '+j.ruta;
   }catch(e){est.textContent=e.message}
 }

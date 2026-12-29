@@ -27,6 +27,14 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - El nodo retrasa el sonido 8192 muestras (`RET` y `RETRASO`, el mismo valor en los dos sitios). `lanzar()` y `render()` lo compensan.
 - Reproducción y exportación comparten `montar()` y `ganancias()`. No duplicar esa lógica.
 
+## Metadatos
+
+- `app/etiquetas.py` los lee del original con FFmpeg y los escribe a mano (ID3v2.3 en MP3; INFO e ID3 en WAV), para no añadir dependencias. Un campo nuevo se añade en `CAMPOS` y en `DATOS` de `index.html`.
+- Se guardan en `meta` dentro de `cancion.json`, y la imagen en `portada` (sin extensión, JPEG o PNG). Se leen del original solo la primera vez.
+- Comprobado con el Explorador de Windows: los comentarios necesitan el idioma `XXX`, y los campos INFO, codificación cp1252.
+- `meta.titulo` y el nombre de la canción son lo mismo en cuanto se edita. Lo exportado se llama «Título - Backing Track» o «Título - Voz»; la etiqueta del título no lleva ese añadido.
+- Los atajos de teclado no deben actuar en campos de texto (`escribe()`).
+
 ## Deshacer y versión nueva
 
 - `guardar()` llama a `anotar()`, que compara las partes y la mezcla con la copia anterior: todo cambio que acabe en `actualizar()` se puede deshacer sin hacer nada más. «Escuchar», la velocidad y la tonalidad quedan fuera a propósito.
