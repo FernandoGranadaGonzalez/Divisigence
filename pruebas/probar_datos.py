@@ -370,6 +370,58 @@ r = web.post(f"/api/guardar?cancion={i}&tipo=lrc&nombre=Letra", data="[00:01.00]
 assert Path(r["ruta"]).name == "Letra.lrc" and Path(r["ruta"]).read_text("utf-8") == "[00:01.00]Ñu"
 print("Letra: bien")
 
+# ---------- letra a partir de la voz ----------
+F = [[(" uno", 1, 1.4), (" dos", 1.4, 2), (" tres", 6, 7)],  # una pausa larga separa dos líneas
+     [(" Una", 8, 8.2), (" frase", 8.2, 8.6), (" bastante", 8.6, 9), (" larga,", 9, 9.5), (" que", 9.6, 9.8), (" sigue", 9.8, 10),
+      (" después", 10, 10.5), (" de", 10.5, 10.6), (" la", 10.6, 10.7), (" coma", 10.7, 11)],
+     [(" ...", 12, 13)], [(" Fin", 30, 31)]]
+assert letras.lineas(F) == [dict(t=1, x="Uno dos"), dict(t=6, x="Tres"), dict(t=8, x="Una frase bastante larga"),
+                            dict(t=9.6, x="Que sigue después de la coma"), dict(t=12, x=""), dict(t=30, x="Fin")]
+assert letras.lineas([]) == []
+
+
+def analiza(transcribir, cancelar=False):
+    motor.transcribir = transcribir
+    assert web.post(f"/api/cancion/{i}/letra/analizar", json={}, headers=H).status_code == 200
+    assert web.post(f"/api/cancion/{i}/letra/analizar", json={}, headers=H).status_code == 409  # de una en una
+    if cancelar:
+        web.post(f"/api/trabajo/{i}/cancelar", headers=H)
+    for _ in range(100):
+        t = web.get(f"/api/trabajo/{i}", headers=H).json
+        if t["estado"] != "en marcha":
+            return t
+        time.sleep(.05)
+
+
+def lenta(carpeta, modelos, aviso):
+    for _ in range(100):
+        aviso("Escuchando la voz", .5, "")
+        time.sleep(.02)
+
+
+def rota(*_):
+    time.sleep(.2)
+    raise ValueError("prueba")
+
+
+def buena(*_):
+    time.sleep(.2)
+    return F
+
+
+transcribir = motor.transcribir
+app.cambiar(app.carpeta(i), lista=True)
+antes = web.get(f"/api/cancion/{i}", headers=H).json
+t = analiza(buena)
+assert t["estado"] == "lista" and len(t["letra"]) == 6
+assert analiza(lenta, cancelar=True)["estado"] == "cancelada"
+t = analiza(rota)
+assert t["estado"] == "error" and "análisis de la letra" in t["error"]
+assert web.get(f"/api/cancion/{i}", headers=H).json == antes  # ni cancelar ni fallar tocan la canción
+motor.transcribir = transcribir
+assert web.get("/api/estado", headers=H).json["oido"] is False
+print("Letra a partir de la voz: bien")
+
 # ---------- con qué se separa ----------
 web.post("/api/preferencias", json=dict(avisar=True), headers=H)
 web.post("/api/preferencias", json=dict(separar="cpu"), headers=H)

@@ -46,3 +46,38 @@ def buscar(titulo, artista, dura):
             return dict(lrc=m.get("syncedLyrics") or "", texto=m.get("plainLyrics") or "", instrumental=bool(m.get("instrumental")),
                         diferencia=round(abs(m["duration"] - dura), 1))
     return None
+
+
+LARGO = 42  # letras a partir de las cuales una línea se parte, si hay por dónde
+
+
+def _partir(p):
+    """Divide una frase [(palabra, inicio, fin), ...] donde más claro parece el cambio de verso."""
+    largo = lambda q: len("".join(w for w, _, _ in q).strip())
+    mejor, punto = 0, None
+    for i in range(1, len(p)):
+        antes, pausa = p[i - 1][0].rstrip(), p[i][1] - p[i - 1][2]
+        menor = min(largo(p[:i]), largo(p[i:]))
+        frase, coma = antes[-1:] in ".!?…。！？", antes[-1:] in ",;:、，"
+        mayus = p[i][0].strip()[:1].isupper() and p[i][0].split("'")[0].strip() != "I"
+        obliga = pausa > 1.5 or frase and menor > 8
+        if not obliga and (largo(p) <= LARGO or menor < 10):
+            continue
+        v = min(pausa, 2) * 2 + frase * 2 + coma + mayus * .8 + menor / largo(p) + .1
+        if (obliga or pausa > .25 or coma or mayus or largo(p) > 2 * LARGO) and v > mejor:
+            mejor, punto = v, i
+    return _partir(p[:punto]) + _partir(p[punto:]) if punto else [p]
+
+
+def lineas(frases):
+    """De las frases que entiende Whisper a las líneas de la letra, con un silencio donde se deja de cantar un buen rato."""
+    o, fin = [], None
+    for p in [q for f in frases for q in _partir(f)]:
+        x = "".join(w for w, _, _ in p).strip()
+        if not re.search(r"\w", x):
+            continue
+        if fin is not None and p[0][1] - fin > 8:
+            o.append(dict(t=fin + 1, x=""))
+        o.append(dict(t=p[0][1], x=x[:1].upper() + x[1:].rstrip(" ,;")))
+        fin = p[-1][2]
+    return limpiar(o)

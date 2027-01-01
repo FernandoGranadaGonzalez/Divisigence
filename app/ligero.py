@@ -93,6 +93,14 @@ def prueba():
             y = motor._pasada(m.eval().to(disp), x, n, 44100, 2, disp, media, lambda f: None)
             assert y.shape == (n, 2, 88200) and y.abs().max() > 0
     motor.por_lado(x, 1)
+    import whisper
+    mini = whisper.ModelDimensions(128, 1500, 32, 2, 1, 51866, 448, 32, 2, 1)
+    m = whisper.Whisper(mini)
+    torch.nn.init.normal_(m.decoder.positional_embedding)
+    with torch.inference_mode(), torch.backends.cudnn.flags(enabled=False):  # como motor.transcribir
+        for t in (0.0, 0.4):
+            whisper.preparar(m, disp).transcribe(x[0, :32000], temperature=t, word_timestamps=True, no_speech_threshold=None,
+                                                fp16=disp.type == "cuda", sample_len=20)
     print("gpu" if disp.type == "cuda" else "cpu", flush=True)
 
 

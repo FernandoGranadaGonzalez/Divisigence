@@ -134,7 +134,7 @@ dialog p{margin:0 0 1.2rem}.pies{display:flex;flex-wrap:wrap;gap:.6rem;justify-c
 .chk:has(:checked){border-color:var(--tinta);background:var(--fondo)}
 .chk input{accent-color:var(--tinta);width:1.05rem;height:1.05rem;margin:0}
 /* ventanas estrechas: se mide el contenido, que también encoge al abrirse la barra */
-@container(max-width:900px){.mandos{grid-template-columns:1fr 1fr}.mandos>.reproductor{grid-column:1/-1;grid-row:1;justify-content:center}}
+@container(max-width:1040px){.mandos{grid-template-columns:1fr 1fr}.mandos>.reproductor{grid-column:1/-1;grid-row:1;justify-content:center}}
 @container(max-width:640px){.rejilla,.descargas,#meta{grid-template-columns:minmax(0,1fr)}.campos label{grid-column:span 6}.campos .corto{grid-column:span 3}.mandos>div{flex-wrap:wrap}#acciones{margin-right:0;border-radius:22px}#acciones::after{display:none}}
 @media(max-width:820px){#equipo{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -162,6 +162,7 @@ dialog p{margin:0 0 1.2rem}.pies{display:flex;flex-wrap:wrap;gap:.6rem;justify-c
 <symbol id="i-auriculares" viewBox="0 0 24 24"><path d="M4 15v-2.5a8 8 0 0 1 16 0V15"/><rect class="f" x="3" y="14" width="4" height="6.5" rx="1.5"/><rect class="f" x="17" y="14" width="4" height="6.5" rx="1.5"/></symbol>
 <symbol id="i-bajar" viewBox="0 0 24 24"><path d="M12 3v11.5M7.5 10.5 12 15l4.5-4.5M3.5 14.5V20h17v-5.5"/></symbol>
 <symbol id="i-micro" viewBox="0 0 24 24"><rect class="f" x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22M8 22h8"/></symbol>
+<symbol id="i-onda" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 2.5v19M16.5 7v10M21 10v4"/></symbol>
 <symbol id="i-lupa" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5.5 5.5"/></symbol>
 <symbol id="i-subir" viewBox="0 0 24 24"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8M3.5 14.5V20h17v-5.5"/></symbol>
 <symbol id="i-abajo" viewBox="0 0 24 24"><path d="m5 8.5 7 7 7-7"/></symbol>
@@ -248,8 +249,9 @@ dialog p{margin:0 0 1.2rem}.pies{display:flex;flex-wrap:wrap;gap:.6rem;justify-c
   <div role="tabpanel" id="p-letra" aria-labelledby="t-letra"><div class="hoja">
     <button id="importar" class="icono verde" title="Importar un archivo LRC" aria-label="Importar un archivo LRC"><svg class="i"><use href="#i-subir"/></svg></button><input type="file" id="archivolrc" accept=".lrc,.txt" hidden>
     <div id="acciones" class="verde"><button id="buscarletra" class="icono" title="Buscar la letra en LRCLIB. Envía el título y el artista" aria-label="Buscar la letra en LRCLIB"><svg class="i"><use href="#i-lupa"/></svg></button>
-      <button id="nuevalinea" class="icono" title="Añadir una línea en este momento" aria-label="Añadir una línea en este momento"><svg class="i"><use href="#i-mas"/></svg></button></div>
-    <div id="versos"><ol></ol><div id="sinletra"><svg class="i"><use href="#i-micro"/></svg><span>Esta canción aún no tiene letra.</span><span>Búscala, importa un archivo LRC o añádela línea a línea.</span></div></div>
+      <button id="nuevalinea" class="icono" title="Añadir una línea en este momento" aria-label="Añadir una línea en este momento"><svg class="i"><use href="#i-mas"/></svg></button>
+      <button id="analizar" class="icono" title="Escuchar la voz y crear un borrador de la letra, en tu ordenador" aria-label="Escuchar la voz y crear un borrador de la letra"><svg class="i"><use href="#i-onda"/></svg></button></div>
+    <div id="versos"><ol></ol><div id="sinletra"><svg class="i"><use href="#i-micro"/></svg><span>Esta canción aún no tiene letra.</span><span>Búscala, impórtala de un archivo LRC, añádela línea a línea o créala a partir de la voz.</span></div></div>
     <div id="recorrido" class="verde"><input type="range" min="0" step="0.1" aria-label="Momento de la canción"></div>
     <p class="nota pie"><span id="letraestado" role="status"></span>Las letras pertenecen a sus autores. Úsalas solo para uso personal.</p>
   </div></div>
@@ -495,12 +497,15 @@ $('#editar').onclick=()=>{parar();const n=id;formulario(info.titulo,instr(),'Apl
 async function fallo(f){try{await f()}catch(e){await inicio().catch(()=>{});aviso(e instanceof TypeError?'La aplicación ha dejado de responder. Ciérrala y vuelve a abrirla.':e.message)}}
 async function separar(n,ins){
   const r=await enviaJSON(`/api/cancion/${n}/separar`,ins);if(!r.ok)throw Error('No se pudo empezar la separación.');
-  ocupar(true);vista('progreso');const b=$('#cancelar');b.hidden=false;b.disabled=false;b.textContent='Cancelar';
+  if(await seguir(n)||info?.id===n)return abrir(n);return inicio();
+}
+// Enseña el progreso de una tarea larga y espera. Devuelve null si se cancela
+async function seguir(n){
+  ocupar(true);$('#fase').textContent='Preparando';$('#detalle').textContent='';$('#pbar').value=0;vista('progreso');const b=$('#cancelar');b.hidden=false;b.disabled=false;b.textContent='Cancelar';
   b.onclick=()=>{b.disabled=true;b.textContent='Cancelando';envia(`/api/trabajo/${n}/cancelar`).catch(()=>{})};
   try{for(;;){
     const t=await(await pide('/api/trabajo/'+n)).json();
-    if(t.estado==='lista'){b.hidden=true;return abrir(n)}
-    if(t.estado==='cancelada'){b.hidden=true;return info?.id===n?abrir(n):inicio()}
+    if(t.estado==='lista')return t;if(t.estado==='cancelada')return null;
     if(t.estado==='error')throw Error(t.error);
     $('#fase').textContent=t.fase;$('#detalle').textContent=t.detalle||(t.progreso?Math.round(t.progreso*100)+' %':'');$('#pbar').value=t.progreso;
     await new Promise(r=>setTimeout(r,400));
@@ -621,6 +626,21 @@ $('#buscarletra').onclick=async()=>{
     ventana('No se ha encontrado la letra',`LRCLIB no tiene «${info.meta.titulo}», de ${info.meta.artista}, con una duración parecida. Revisa los metadatos, importa un archivo LRC o añade las líneas a mano.`,irMeta);
   }catch{if(g===gen){decir('');ventana('No se ha podido buscar','La aplicación no ha podido hacer la búsqueda. Vuelve a intentarlo.')}}finally{b.disabled=false}
 };
+$('#analizar').onclick=async()=>{
+  let e;try{e=await(await pide('/api/estado')).json()}catch{return ventana('No se ha podido empezar','La aplicación ha dejado de responder. Ciérrala y vuelve a abrirla.')}
+  const cambia=info.letra.some(v=>v.x)?' La letra que hay ahora se sustituirá, pero podrás recuperarla con deshacer.':'',cpu=e.gpu?'':' Sin tarjeta NVIDIA puede tardar varios minutos.';
+  ventana('Crear la letra a partir de la voz',`Divisigence escuchará la voz separada, en tu ordenador. El resultado es un borrador: tendrá palabras equivocadas y conviene repasarlo.${cpu}${cambia}${e.oido?'':' La primera vez descarga el modelo que reconoce la letra, Whisper, de 1,62 GB. Se guarda para las siguientes.'}`,[e.oido?'Crear la letra':'Descargar y crear la letra',analizarLetra]);
+};
+async function analizarLetra(){
+  const g=gen,n=id;let t;if(sonando)parar();
+  try{
+    await guardando;const r=await enviaJSON(`/api/cancion/${n}/letra/analizar`,{});if(!r.ok)throw Error('No se ha podido empezar. Espera a que acabe la tarea en marcha.');
+    t=await seguir(n);if(g!==gen)return;regresar();
+    if(!t)return decir('Análisis cancelado.');
+    if(!t.letra.some(v=>v.x))return ventana('No se ha encontrado voz','En la pista de la voz no se ha reconocido ninguna palabra. La letra no ha cambiado.');
+    cambiarLetra(t.letra,'Borrador creado. Repásalo: haz clic en una línea para corregirla.');
+  }catch(e){if(g!==gen)return;regresar();ventana('No se ha podido crear la letra',e instanceof TypeError?'La aplicación ha dejado de responder. Ciérrala y vuelve a abrirla.':e.message)}
+}
 $('#importar').onclick=()=>$('#archivolrc').click();
 $('#archivolrc').onchange=e=>{if(e.target.files[0])importarLrc(e.target.files[0]);e.target.value=''};
 async function importarLrc(f){

@@ -227,11 +227,32 @@ def estado():
     d, nombre = motor.dispositivo()
     c = [dict(id=c.name, titulo=d["titulo"], fecha=d["fecha"], portada=(c / "portada").exists()) for c, d in lista() if d.get("lista")]
     return jsonify(**preferencias(), version=VERSION, gpu=d.type == "cuda", nombre=nombre, mensaje=mensaje(),
+                   oido=(DATOS / "modelos" / motor.MODELO_VOZ["archivo"]).exists(),
                    edicion="nvidia" if motor.torch.version.cuda else "cpu", tarjeta=ligero.hay_nvidia(), cambiable=LANZADOR.exists(),
                    canciones=sorted(c, key=lambda x: -x["fecha"]))
 
 
-def trabajar(i, instrumentos):
+def empezar(i, hacer, que, *algo):
+    """Lanza una tarea larga sobre una canción. Solo puede haber una a la vez por canción."""
+    if trabajos.get(i, {}).get("estado") == "en marcha":
+        abort(409)
+    trabajos[i] = dict(estado="en marcha", fase="Preparando", progreso=0, detalle="", cancelar=False)
+    threading.Thread(target=trabajar, args=(i, hacer, que, *algo), daemon=True).start()
+    return jsonify(ok=True)
+
+
+def pistas(t, c, aviso, instrumentos):
+    notas = motor.separar(next(c.glob("original*")), c, DATOS / "modelos", instrumentos, aviso)
+    cambiar(c, lista=True, notas=notas, instrumentos=instrumentos,
+            ia=bool(motor.ruta_pista(c, "lead_ia")), coros=bool(motor.ruta_pista(c, "voz_ia")))
+
+
+def escuchar(t, c, aviso):
+    # No se guarda aquí: lo hace la interfaz, y así se puede deshacer
+    t["letra"] = letras.lineas(motor.transcribir(c, DATOS / "modelos", aviso))
+
+
+def trabajar(i, hacer, que, *algo):
     t, c = trabajos[i], CANCIONES / i
     nueva = not leer(c).get("lista")
 
@@ -243,11 +264,9 @@ def trabajar(i, instrumentos):
         while not turno.acquire(timeout=.3):
             aviso("Esperando a que termine otra tarea", 0, "")
         try:
-            notas = motor.separar(next(c.glob("original*")), c, DATOS / "modelos", instrumentos, aviso)
+            hacer(t, c, aviso, *algo)
         finally:
             turno.release()
-        cambiar(c, lista=True, notas=notas, instrumentos=instrumentos,
-                ia=bool(motor.ruta_pista(c, "lead_ia")), coros=bool(motor.ruta_pista(c, "voz_ia")))
         t["estado"] = "lista"
         return
     except motor.Cancelado:
@@ -260,7 +279,7 @@ def trabajar(i, instrumentos):
     except Exception as e:
         import traceback
         traceback.print_exc()
-        t.update(estado="error", error=f"Ha fallado la separación: {type(e).__name__}: {str(e)[:300]}")
+        t.update(estado="error", error=f"Ha fallado {que}: {type(e).__name__}: {str(e)[:300]}")
     if nueva:
         shutil.rmtree(c, ignore_errors=True)
 
@@ -349,15 +368,17 @@ def buscar_letra(i):
 @app.post("/api/cancion/<i>/separar")
 def separar(i):
     c, e = carpeta(i), request.get_json()
-    if trabajos.get(i, {}).get("estado") == "en marcha":
-        abort(409)
     ins = {k: bool(e.get(k)) for k in ("voz", "coros", "bateria", "percusion", "bajo", "piano")}
     ins["guitarras"] = max(0, min(3, int(e.get("guitarras", 0))))
     ins["otros"] = [str(x)[:40] for x in e.get("otros", [])][:20]
     leer(c)
-    trabajos[i] = dict(estado="en marcha", fase="Preparando", progreso=0, detalle="", cancelar=False)
-    threading.Thread(target=trabajar, args=(i, ins), daemon=True).start()
-    return jsonify(ok=True)
+    return empezar(i, pistas, "la separación", ins)
+
+
+@app.post("/api/cancion/<i>/letra/analizar")
+def analizar(i):
+    carpeta(i)
+    return empezar(i, escuchar, "el análisis de la letra")
 
 
 @app.post("/api/trabajo/<i>/cancelar")

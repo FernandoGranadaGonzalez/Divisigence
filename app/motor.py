@@ -1,6 +1,7 @@
 """Separación de audio: 6 pistas y, después, guitarra solista / rítmica."""
 import hashlib
 import http.client
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -43,6 +44,11 @@ MODELO_COROS = dict(
     ],
     trozo=352800,
     solape=2,
+)
+MODELO_VOZ = dict(  # Whisper, de OpenAI (licencia MIT): 1,62 GB
+    archivo="whisper-large-v3-turbo.safetensors",
+    urls=[("https://huggingface.co/openai/whisper-large-v3-turbo/resolve/main/model.safetensors",
+           "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1")],
 )
 
 
@@ -317,7 +323,7 @@ def separar(entrada, salida, modelos, instrumentos, aviso):
     """
     if preferido == "nvidia" and dispositivo()[0].type != "cuda":  # mejor avisar que tardar una hora sin esperarlo
         raise ErrorApp("No se puede usar la tarjeta NVIDIA. Actualiza su controlador, o elige «Automático» o «Procesador» en "
-                       "«Separar con», en la pantalla de inicio.")
+                       "«Separar con», en Ajustes.")
     salida, notas = Path(salida), []
     hay = lambda n: ruta_pista(salida, n)
     for t in [*salida.glob("*.wav.tmp"), *salida.glob("*.flac.tmp")]:  # de un cierre a medias
@@ -366,3 +372,80 @@ def separar(entrada, salida, modelos, instrumentos, aviso):
             print("Modelo de coros:", repr(e))
             notas.append(f"No se han podido separar los coros ({str(e).splitlines()[0][:200]}). Salen junto a la voz.")
     return notas
+
+
+# ---------- letra ----------
+def _voz(carpeta):
+    """La voz separada, en mono y a 16 kHz, que es lo que espera Whisper. None si no se canta."""
+    ruta = ruta_pista(carpeta, "vocals")
+    if not ruta:
+        raise ErrorApp("Falta la pista de la voz. Vuelve a separar la canción desde «Instrumentos».")
+    r = subprocess.run([ffmpeg(), "-v", "error", "-i", str(ruta), "-f", "f32le", "-ac", "1", "-ar", "16000", "-"],
+                       capture_output=True, creationflags=OCULTA)
+    x = np.frombuffer(r.stdout, np.float32).copy()
+    if x.size < 16000:
+        raise ErrorApp("No se ha podido leer la pista de la voz.")
+    tope = np.abs(x).max() * (ESCALA if ruta.suffix == ".flac" else 1)
+    return x * (.9 / np.abs(x).max()) if tope > .01 else None
+
+
+def _se_oye(x, a, b):
+    """Si en ese tramo hay voz. Whisper a veces inventa frases donde solo queda un resto de otros instrumentos."""
+    nivel = lambda y: float(np.sqrt(np.mean(y ** 2))) if y.size else 0.0
+    return nivel(x[int(a * 16000):int(b * 16000) + 1]) > .02 * nivel(x[np.abs(x) > .05])
+
+
+# Lo que escribe Whisper cuando nadie habla: lo aprendió de subtítulos de vídeos
+COLETILLAS = re.compile(r"(thank you|thanks)( so much| very much)?( for (watching|listening))?|(muchas )?gracias( por ver.*)?|you|bye|the end|.*amara\.?org.*")
+
+
+def _inventada(s):
+    """Si una frase de Whisper parece salir del ruido y no de la voz."""
+    seguro = float(np.mean([p["probability"] for p in s["words"]]))
+    x = " ".join(re.sub(r"[^\w\s.]", "", s["text"]).lower().split()).strip(".")
+    return s["avg_logprob"] < -1.5 or bool(COLETILLAS.fullmatch(x)) and (seguro < .75 or "amara" in x)
+
+
+def transcribir(carpeta, modelos, aviso):
+    """Escucha la voz separada. Devuelve frases, cada una con sus palabras: [(texto, inicio, fin), ...]"""
+    import whisper
+    if preferido == "nvidia" and dispositivo()[0].type != "cuda":
+        raise ErrorApp("No se puede usar la tarjeta NVIDIA. Actualiza su controlador, o elige «Automático» o «Procesador» en Ajustes.")
+    aviso("Leyendo la voz", 0, "")
+    x = _voz(carpeta)
+    if x is None:
+        return []
+    ruta = asegurar_modelo(MODELO_VOZ, modelos, lambda f, d: aviso("Descargando el modelo que reconoce la letra (solo la primera vez)", f, d))
+    aviso("Preparando el modelo", 0, "")
+    disp, m, hecho = dispositivo()[0], whisper.cargar(ruta), 0
+
+    def sigue(f=None):
+        nonlocal hecho
+        hecho = hecho if f is None else f
+        aviso("Escuchando la voz", hecho, "")
+    for capa in (*m.encoder.blocks, *m.decoder.blocks):  # para poder cancelar sin esperar a que acabe el tramo
+        capa.register_forward_pre_hook(lambda *_: sigue())
+    try:
+        while True:
+            try:
+                # cuDNN no está: lo quita ligero.py. Las pocas convoluciones de Whisper funcionan igual sin él
+                # Solo reintenta con algo de azar si se queda repitiendo. Hacerlo también al dudar empeora la voz cantada
+                torch.manual_seed(0)
+                with torch.inference_mode(), torch.backends.cudnn.flags(enabled=False):
+                    r = whisper.preparar(m, disp).transcribe(
+                        x, temperature=(0.0, 0.2, 0.4), logprob_threshold=None, word_timestamps=True, condition_on_previous_text=False,
+                        fp16=disp.type == "cuda", progress=sigue)
+                break
+            except torch.OutOfMemoryError:
+                if preferido == "nvidia":
+                    raise ErrorApp("La tarjeta gráfica no tiene memoria suficiente. Cierra otros programas que la usen o elige "
+                                   "«Automático» en Ajustes.")
+            torch.cuda.empty_cache()
+            disp = torch.device("cpu")
+    finally:
+        del m
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    frases = [[(p["word"], float(p["start"]), float(p["end"])) for p in s["words"]] for s in r["segments"]
+              if s["words"] and not _inventada(s)]
+    return [f for f in frases if _se_oye(x, f[0][1], f[-1][2])]

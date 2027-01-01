@@ -8,6 +8,7 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - `app/motor.py`: descarga de modelos, inferencia por trozos y audio. `separar()` calcula solo las pistas que faltan.
 - `app/index.html`: toda la interfaz, en un solo archivo y sin dependencias externas.
 - `app/roformer/`: modelos tomados de python-audio-separator (MIT), con cambios mínimos. No reescribir.
+- `app/whisper/`: Whisper, de openai-whisper (MIT), sin tiktoken, numba ni tqdm. Solo `__init__.py` es nuestro; lo demás, sin reescribir.
 - `app/preparar.py`: instala PyTorch y dependencias, y cambia de versión. Lo ejecuta el lanzador cuando falta una de sus marcas.
 - `app/ligero.py`: detecta la tarjeta y quita de PyTorch lo que no se usa.
 - `instalador/`: lanzador en C, instalador NSIS y `empaquetar.sh`.
@@ -50,7 +51,11 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - No incluir letras reales en el repositorio, las pruebas ni las capturas. No publicar letras en LRCLIB desde la aplicación.
 - Los mandos del reproductor son un solo elemento (`#mandos`) que `pestana()` mueve entre Ecualizador y Letra.
 - En el LRC de la versión editada, los tiempos se dividen por la velocidad. Se llama igual que el backing track para que los reproductores lo encuentren.
-- Pendiente: el botón de analizar la canción (número 3 del prototipo). Whisper turbo serían 1,62 GB; en la tarjeta necesita `torch.backends.cudnn.enabled = False`, porque `ligero.py` quita cuDNN. Falta medir si acierta con voz cantada.
+- Crear la letra a partir de la voz: `motor.transcribir()` pasa Whisper large-v3-turbo (1,62 GB) por `vocals`, y `letras.lineas()` divide las frases en versos. Con la voz separada falla el 15 % de las palabras; con la canción entera, el 19 %.
+- El servidor no guarda ese borrador: lo devuelve en el trabajo y lo guarda la interfaz con `cambiarLetra()`, para que se pueda deshacer. Avisar siempre del tamaño antes de la primera descarga.
+- Whisper usa convoluciones: fuera de `torch.backends.cudnn.flags(enabled=False)` cierra el programa entero, porque `ligero.py` quita cuDNN.
+- No poner los reintentos al azar de Whisper cuando duda (`logprob_threshold=None`): con ellos una misma canción fallaba entre el 22 y el 44 % según la suerte.
+- Donde no se canta, Whisper se inventa frases como «Thank you». Las quitan `_inventada()` y `_se_oye()`.
 
 ## Deshacer y versión nueva
 
