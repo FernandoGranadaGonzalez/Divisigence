@@ -284,7 +284,11 @@ assert r["titulo"] == "Otra" and r["meta"] == DATOS | dict(titulo="Otra", artist
 assert web.post(f"/api/cancion/{i}/meta", json=dict(titulo=""), headers=H).json["meta"]["titulo"] == "Otra"
 web.post(f"/api/cancion/{i}/titulo", json=dict(titulo="Tercera"), headers=H)
 assert web.post(f"/api/cancion/{i}/portada", data=b"<svg/>", headers=H).status_code == 400
+app.cambiar(app.carpeta(i), lista=True)
+con_portada = lambda: next(c["portada"] for c in web.get("/api/estado", headers=H).json["canciones"] if c["id"] == i)
+assert con_portada() is True  # la barra lateral solo pide las que existen
 web.post(f"/api/cancion/{i}/portada", data=b"", headers=H)
+assert con_portada() is False
 c = web.get(f"/api/cancion/{i}", headers=H).json
 assert c["meta"]["titulo"] == "Tercera" and not c["portada"]  # quitada: no vuelve la del original
 assert leer_archivo(exportar(i, "mp3"))[1] is None

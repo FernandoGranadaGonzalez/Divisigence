@@ -27,6 +27,14 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - El nodo retrasa el sonido 8192 muestras (`RET` y `RETRASO`, el mismo valor en los dos sitios). `lanzar()` y `render()` lo compensan.
 - Reproducción y exportación comparten `montar()` y `ganancias()`. No duplicar esa lógica.
 
+## Interfaz
+
+- Diseño pedido por el usuario en la 2.6.0 con prototipos: barra lateral que se abre al pasar el ratón, cabecera y pestañas Metadatos, Ecualizador y Descargas. Mantener la paleta verde pastel.
+- Los iconos son dibujos propios: `<symbol id="i-…">` al principio de `index.html`; desde el código, `ico('…')`. Dentro de un `symbol`, los estilos se aplican con `symbol .f`, no con `.i .f`.
+- El color de cada instrumento está en `COLOR`: el de la onda y otro más oscuro para el texto.
+- El lienzo se repinta con un `ResizeObserver`, porque la barra lateral cambia el ancho. Los cortes de ventana estrecha miden `main` (`@container`), no la ventana.
+- Mientras se separa, `ocupar(true)` bloquea la barra lateral. `regresar()` vuelve a la canción abierta, o al inicio si no hay.
+
 ## Metadatos
 
 - `app/etiquetas.py` los lee del original con FFmpeg y los escribe a mano (ID3v2.3 en MP3; INFO e ID3 en WAV), para no añadir dependencias. Un campo nuevo se añade en `CAMPOS` y en `DATOS` de `index.html`.
@@ -37,7 +45,7 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 
 ## Deshacer y versión nueva
 
-- `guardar()` llama a `anotar()`, que compara las partes y la mezcla con la copia anterior: todo cambio que acabe en `actualizar()` se puede deshacer sin hacer nada más. «Escuchar», la velocidad y la tonalidad quedan fuera a propósito.
+- `guardar()` llama a `anotar()`, que compara las partes, la mezcla y los metadatos con la copia anterior: todo cambio que acabe en `actualizar()` se puede deshacer sin hacer nada más. «Escuchar», la velocidad y la tonalidad quedan fuera a propósito. Las portadas usadas se guardan en `portadas` y la copia solo lleva su número.
 - `/api/novedad` es la única conexión que no descarga modelos. Solo se hace si la persona marca la casilla (`preferencias.json`); no activarla por defecto. Una copia «en desarrollo» nunca avisa.
 
 ## PyTorch: versiones y tamaño

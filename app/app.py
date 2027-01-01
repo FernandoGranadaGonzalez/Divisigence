@@ -224,7 +224,7 @@ def descarga():
 @app.get("/api/estado")
 def estado():
     d, nombre = motor.dispositivo()
-    c = [dict(id=c.name, titulo=d["titulo"], fecha=d["fecha"]) for c, d in lista() if d.get("lista")]
+    c = [dict(id=c.name, titulo=d["titulo"], fecha=d["fecha"], portada=(c / "portada").exists()) for c, d in lista() if d.get("lista")]
     return jsonify(**preferencias(), version=VERSION, gpu=d.type == "cuda", nombre=nombre, mensaje=mensaje(),
                    edicion="nvidia" if motor.torch.version.cuda else "cpu", tarjeta=ligero.hay_nvidia(), cambiable=LANZADOR.exists(),
                    canciones=sorted(c, key=lambda x: -x["fecha"]))

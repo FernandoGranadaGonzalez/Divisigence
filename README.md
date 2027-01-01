@@ -11,7 +11,7 @@ Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu m
 - Divide la canción en partes y, en cada una, quita lo que vas a tocar tú.
 - Permite practicar más despacio o más rápido (del 50 al 120 %) sin cambiar el tono, y subir o bajar la tonalidad hasta seis semitonos.
 - Puede dar una cuenta atrás de cuatro golpes, al tempo de la canción, antes de empezar.
-- Permite deshacer y rehacer los cambios en las partes y la mezcla (Ctrl+Z y Ctrl+Y).
+- Permite deshacer y rehacer los cambios en las partes, la mezcla y los metadatos (Ctrl+Z y Ctrl+Y).
 - Lee los metadatos de la canción (título, artista, álbum, portada…), permite editarlos y los conserva al exportar.
 - Guarda el resultado en MP3 o WAV, y también cada pista por separado.
 - Conserva las canciones separadas, comprimidas sin pérdida audible, y permite cambiarles el nombre.
@@ -23,7 +23,7 @@ Descarga el instalador de la sección **Releases** y ábrelo. La primera vez que
 - Windows 10 u 11 de 64 bits.
 - Con tarjeta NVIDIA ocupa unos 3 GB y conviene tener 15 GB libres durante la preparación. Sin ella, unos 0,6 GB. Los modelos ocupan hasta 1,8 GB más.
 - Muy recomendable una tarjeta NVIDIA: se detecta sola. Sin ella, una canción puede tardar más de una hora. Las tarjetas AMD e Intel no se aprovechan.
-- En la pantalla de inicio se puede elegir si separar con la tarjeta o con el procesador.
+- En Ajustes se puede elegir si separar con la tarjeta o con el procesador.
 - El instalador no está firmado, así que Windows puede mostrar un aviso: «Más información» y «Ejecutar de todas formas».
 
 ## Límites
