@@ -2,7 +2,7 @@
 
 Aplicación de Windows que separa una canción en instrumentos, distingue la guitarra **solista** de la **rítmica** y te prepara un *backing track* en el que tú eliges qué tocas en cada parte.
 
-Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu música a ningún sitio. Si lo activas, al abrir pregunta a GitHub si hay una versión nueva; de fábrica está apagado.
+Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu música a ningún sitio. Si lo activas, al abrir pregunta a GitHub si hay una versión nueva; de fábrica está apagado. Si pulsas el botón de buscar la letra, envía a LRCLIB el título y el artista de esa canción.
 
 ## Qué hace
 
@@ -11,8 +11,9 @@ Todo se procesa en tu ordenador: sin cuentas, sin suscripciones y sin subir tu m
 - Divide la canción en partes y, en cada una, quita lo que vas a tocar tú.
 - Permite practicar más despacio o más rápido (del 50 al 120 %) sin cambiar el tono, y subir o bajar la tonalidad hasta seis semitonos.
 - Puede dar una cuenta atrás de cuatro golpes, al tempo de la canción, antes de empezar.
-- Permite deshacer y rehacer los cambios en las partes, la mezcla y los metadatos (Ctrl+Z y Ctrl+Y).
+- Permite deshacer y rehacer los cambios en las partes, la mezcla, los metadatos y la letra (Ctrl+Z y Ctrl+Y).
 - Lee los metadatos de la canción (título, artista, álbum, portada…), permite editarlos y los conserva al exportar.
+- Enseña la letra mientras suena la canción. Se puede buscar en [LRCLIB](https://lrclib.net), importar de un archivo LRC o escribir línea a línea, y descargarla en LRC.
 - Guarda el resultado en MP3 o WAV, y también cada pista por separado.
 - Conserva las canciones separadas, comprimidas sin pérdida audible, y permite cambiarles el nombre.
 
@@ -33,6 +34,10 @@ Descarga el instalador de la sección **Releases** y ábrelo. La primera vez que
 
 - Al cambiar mucho la velocidad o la tonalidad, el sonido pierde naturalidad.
 - El tempo se calcula a partir de la batería. A veces sale el doble o la mitad: se puede corregir a mano.
+
+## Letras
+
+Este repositorio y el instalador **no incluyen ninguna letra**. Las letras pertenecen a sus autores: úsalas solo para uso personal.
 
 ## Modelos
 

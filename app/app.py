@@ -28,6 +28,7 @@ from werkzeug.serving import WSGIRequestHandler, make_server  # noqa: E402
 warnings.filterwarnings("ignore")
 sys.path.insert(0, str(AQUI))
 import etiquetas  # noqa: E402
+import letras  # noqa: E402
 import ligero  # noqa: E402
 import motor  # noqa: E402
 
@@ -325,6 +326,26 @@ def cambiar_portada(i):
     return jsonify(ok=True)
 
 
+@app.post("/api/cancion/<i>/letra")
+def letra(i):
+    c = letras.limpiar(request.get_json())
+    cambiar(carpeta(i), letra=c)
+    return jsonify(letra=c)
+
+
+@app.post("/api/cancion/<i>/letra/buscar")
+def buscar_letra(i):
+    """Pregunta a LRCLIB, solo al pulsar el botón. Envía el título y el artista."""
+    m = leer(carpeta(i)).get("meta") or {}
+    if not m.get("titulo") or not m.get("artista"):
+        return jsonify(faltan=True)
+    try:
+        return jsonify(letras.buscar(m["titulo"], m["artista"], float(request.get_json()["dura"])) or dict(nada=True))
+    except Exception as e:
+        print("No se pudo buscar la letra:", repr(e))
+        return jsonify(error=True)
+
+
 @app.post("/api/cancion/<i>/separar")
 def separar(i):
     c, e = carpeta(i), request.get_json()
@@ -395,7 +416,7 @@ def elegir_destino(nombre, tipo):
         return Path(d) / nombre
     import webview
     r = ventana.create_file_dialog(webview.FileDialog.SAVE, save_filename=nombre,
-                                   file_types=(f"Audio {tipo.upper()} (*.{tipo})",))
+                                   file_types=(f"{'Letra' if tipo == 'lrc' else 'Audio'} {tipo.upper()} (*.{tipo})",))
     r = r if isinstance(r, (str, type(None))) else (r[0] if r else None)
     if not r:
         return None
@@ -404,7 +425,8 @@ def elegir_destino(nombre, tipo):
 
 @app.post("/api/guardar")
 def guardar():
-    tipo = "mp3" if request.args.get("tipo") == "mp3" else "wav"
+    tipo = request.args.get("tipo")
+    tipo = tipo if tipo in ("mp3", "lrc") else "wav"
     datos = request.get_data()
     nombre = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", request.args.get("nombre", "backing track")).strip(" .")
     c = carpeta(request.args.get("cancion", ""))
@@ -421,7 +443,7 @@ def guardar():
         if r.returncode:
             return jsonify(error="No se pudo crear el MP3."), 500
         datos = etiquetas.id3(m, imagen) + r.stdout
-    else:
+    elif tipo == "wav":
         datos = etiquetas.en_wav(datos, m, imagen)
     try:
         destino.write_bytes(datos)

@@ -29,7 +29,7 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 
 ## Interfaz
 
-- Diseño pedido por el usuario en la 2.6.0 con prototipos: barra lateral que se abre al pasar el ratón, cabecera y pestañas Metadatos, Ecualizador y Descargas. Mantener la paleta verde pastel.
+- Diseño pedido por el usuario en la 2.6.0 con prototipos: barra lateral que se abre al pasar el ratón, cabecera y pestañas Metadatos, Ecualizador, Letra y Descargas. Mantener la paleta verde pastel.
 - Los iconos son dibujos propios: `<symbol id="i-…">` al principio de `index.html`; desde el código, `ico('…')`. Dentro de un `symbol`, los estilos se aplican con `symbol .f`, no con `.i .f`.
 - El color de cada instrumento está en `COLOR`: el de la onda y otro más oscuro para el texto.
 - El lienzo se repinta con un `ResizeObserver`, porque la barra lateral cambia el ancho. Los cortes de ventana estrecha miden `main` (`@container`), no la ventana.
@@ -43,10 +43,19 @@ Aplicación de escritorio para Windows (ventana propia, sin navegador) que separ
 - `meta.titulo` y el nombre de la canción son lo mismo en cuanto se edita. Lo exportado se llama «Título - Backing Track» o «Título - Voz»; la etiqueta del título no lleva ese añadido.
 - Los atajos de teclado no deben actuar en campos de texto (`escribe()`).
 
+## Letra
+
+- Se guarda en `letra` dentro de `cancion.json`: líneas `{t, x}`. Sin `t` están pendientes de marcar (LRCLIB a veces solo tiene el texto); con `x` vacío son un silencio.
+- `app/letras.py` busca en LRCLIB solo al pulsar el botón y envía únicamente título y artista. Descarta las versiones con más de 10 s de diferencia: los tiempos no servirían.
+- No incluir letras reales en el repositorio, las pruebas ni las capturas. No publicar letras en LRCLIB desde la aplicación.
+- Los mandos del reproductor son un solo elemento (`#mandos`) que `pestana()` mueve entre Ecualizador y Letra.
+- En el LRC de la versión editada, los tiempos se dividen por la velocidad. Se llama igual que el backing track para que los reproductores lo encuentren.
+- Pendiente: el botón de analizar la canción (número 3 del prototipo). Whisper turbo serían 1,62 GB; en la tarjeta necesita `torch.backends.cudnn.enabled = False`, porque `ligero.py` quita cuDNN. Falta medir si acierta con voz cantada.
+
 ## Deshacer y versión nueva
 
-- `guardar()` llama a `anotar()`, que compara las partes, la mezcla y los metadatos con la copia anterior: todo cambio que acabe en `actualizar()` se puede deshacer sin hacer nada más. «Escuchar», la velocidad y la tonalidad quedan fuera a propósito. Las portadas usadas se guardan en `portadas` y la copia solo lleva su número.
-- `/api/novedad` es la única conexión que no descarga modelos. Solo se hace si la persona marca la casilla (`preferencias.json`); no activarla por defecto. Una copia «en desarrollo» nunca avisa.
+- `guardar()` llama a `anotar()`, que compara las partes, la mezcla, los metadatos y la letra con la copia anterior: todo cambio que acabe en `actualizar()` se puede deshacer sin hacer nada más. «Escuchar», la velocidad y la tonalidad quedan fuera a propósito. Las portadas usadas se guardan en `portadas` y la copia solo lleva su número.
+- Las únicas conexiones que no descargan modelos son `/api/novedad` y la búsqueda de letras. La primera solo se hace si la persona marca la casilla (`preferencias.json`); no activarla por defecto. Una copia «en desarrollo» nunca avisa.
 
 ## PyTorch: versiones y tamaño
 

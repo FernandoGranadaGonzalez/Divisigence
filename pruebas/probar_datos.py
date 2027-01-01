@@ -339,6 +339,37 @@ app.PREFERENCIAS.write_text("[]")
 assert web.get("/api/estado", headers=H).json["avisar"] is False
 print("Aviso de versión nueva: bien")
 
+# ---------- letra ----------
+import letras  # noqa: E402
+
+letras.BUSCADOR = app.ULTIMA
+L = [dict(t=None, x="Sin marcar"), dict(t=9.999, x="  Dos  "), dict(t=1, x="Uno"), dict(t=-4, x="Mal"), "basura", dict(t=20, x="")]
+r = web.post(f"/api/cancion/{i}/letra", json=L, headers=H).json["letra"]
+assert r == [dict(t=1, x="Uno"), dict(t=10.0, x="Dos"), dict(t=20, x=""), dict(t=None, x="Sin marcar"), dict(t=None, x="Mal")]
+assert web.get(f"/api/cancion/{i}", headers=H).json["letra"] == r
+
+
+def busca(canciones, titulo="Canción (Live)", artista="Alguien"):
+    GitHub.veces, GitHub.respuesta = 0, canciones if isinstance(canciones, bytes) else json.dumps(canciones).encode()
+    web.post(f"/api/cancion/{i}/meta", json=dict(titulo=titulo, artista=artista), headers=H)
+    return web.post(f"/api/cancion/{i}/letra/buscar", json=dict(dura=200), headers=H).json
+
+
+def c(nombre="Cancion", dura=200, con=None, sin=None, **k):
+    return dict(trackName=nombre, duration=dura, syncedLyrics=con, plainLyrics=sin, **k)
+
+
+assert busca([c(con="x")], artista="") == dict(faltan=True) and GitHub.veces == 0  # sin artista no se conecta
+assert busca([]) == dict(nada=True) and GitHub.veces == 2  # también prueba sin «(Live)»
+assert busca([c("Otra", con="x"), c(dura=230, con="x")]) == dict(nada=True)  # ni otra canción ni otra versión
+assert busca([c(sin="a"), c(dura=207, con="lejos"), c(dura=202, con="cerca")])["lrc"] == "cerca"
+assert busca([c(sin="a")]) == dict(lrc="", texto="a", instrumental=False, diferencia=0)
+assert busca([c(instrumental=True)])["instrumental"] is True
+assert busca(b"<html>") == dict(error=True)
+r = web.post(f"/api/guardar?cancion={i}&tipo=lrc&nombre=Letra", data="[00:01.00]Ñu".encode(), headers=H).json
+assert Path(r["ruta"]).name == "Letra.lrc" and Path(r["ruta"]).read_text("utf-8") == "[00:01.00]Ñu"
+print("Letra: bien")
+
 # ---------- con qué se separa ----------
 web.post("/api/preferencias", json=dict(avisar=True), headers=H)
 web.post("/api/preferencias", json=dict(separar="cpu"), headers=H)

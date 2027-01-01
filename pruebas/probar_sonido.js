@@ -52,3 +52,16 @@ for (const bpm of [84, 98, 122, 148]) {
 }
 assert.strictEqual(tempo.tempoDe(new Float32Array(3000)), 0);
 console.log('Tempo: bien');
+
+// ---------- letras LRC: leer y escribir ----------
+{
+  const codigo = html.match(/const reloj=[^]*?(?=function hacerVersos)/)[0];
+  const { leerLrc, escribirLrc, pon } = new Function('let info;' + codigo + ';return{leerLrc,escribirLrc,pon:i=>info=i}')();
+  const igual = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error('letra: ' + JSON.stringify(a)); };
+  const l = leerLrc('\ufeff[ar:x]\r\n[offset:+500]\n[00:10.5][01:20]Dos  veces\r[2:03.125]<02:03.1>Por <02:04>palabras\nsin tiempo\n[00:30.00]');
+  igual(l, [{ t: 10, x: 'Dos veces' }, { t: 79.5, x: 'Dos veces' }, { t: 122.63, x: 'Por palabras' }, { t: 29.5, x: '' }]);
+  pon({ titulo: 'T', meta: { artista: 'A', album: '' }, letra: [{ t: 8, x: 'a' }, { t: 59.999, x: '' }, { t: 605, x: 'b' }, { t: null, x: 'c' }] });
+  igual(escribirLrc(1), '[ti:T]\r\n[ar:A]\r\n[00:08.00]a\r\n[01:00.00]\r\n[10:05.00]b\r\n');
+  igual(escribirLrc(.5).split('\r\n')[2], '[00:16.00]a');
+  console.log('Letras LRC: bien');
+}
